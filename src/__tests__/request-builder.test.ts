@@ -201,3 +201,10 @@ describe("flat Context fallback", () => {
     expect(messages[0]).toEqual({ role: "system", content: "legacy prompt" });
   });
 });
+
+describe("qodercli parameter parity", () => {
+  it("reports the prompt tier and preserves thinking like qodercli", () => {
+    const { body } = build();
+    expect(body.parameters).toMatchObject({ context_length: lite.contextWindow, preserve_thinking: true });
+  });
+});

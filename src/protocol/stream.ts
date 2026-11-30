@@ -210,8 +210,7 @@ export function streamQoder(
       // merging a User-Agent into `options.headers`. Qoder authenticates with
       // COSY headers and is not an attribution target, so host identity is not
       // applied here; model/request headers can still set a User-Agent.
-      const outgoingConfig = (payload as { model_config?: { key?: string; source?: string } }).model_config;
-      const modelSource = outgoingConfig?.source || modelConfig.source || "system";
+      //
       // Resolve the (optional) idle-timeout override once per request instead of
       // re-reading process.env on every streamed chunk.
       const idleTimeoutMs = resolveStreamIdleTimeoutMs(options?.env);
@@ -276,8 +275,12 @@ export function streamQoder(
               Accept: "text/event-stream",
               "Cache-Control": "no-cache",
               "Accept-Encoding": "identity",
-              "X-Model-Key": outgoingConfig?.key || qoderModel,
-              "X-Model-Source": modelSource,
+              // qodercli tags the inference call with the model it resolved
+              // (display name), the run identity and the session, not the raw
+              // catalog key.
+              "X-Qoder-Model": model.name,
+              "X-Session-ID": request.sessionID,
+              "X-RequestSet-ID": reqBody.request_set_id as string,
               ...headers,
             },
             model.headers,

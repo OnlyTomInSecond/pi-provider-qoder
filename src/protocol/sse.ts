@@ -24,7 +24,19 @@ export interface QoderChatChunk {
   choices?: QoderChatChoice[];
 }
 
+/** qodercli's out-of-band frame prefix for stream notifications. */
+const NOTIFICATION_PREFIX = "[NOTIFICATIONS]#";
+
 export type QoderSsePayload = { type: "done" } | { type: "empty" } | { type: "payload"; value: QoderChatChunk };
+
+/**
+ * True for the two quota sentinels qodercli skips: `[NOT_EXCEED_QUOTA]` (still
+ * allowed) and `[EXCEED_QUOTA]…` (over the limit). Neither is a chat chunk, so
+ * treating them as data used to fail the whole stream with a parse error.
+ */
+function isQuotaSentinel(dataStr: string): boolean {
+  return dataStr === "[NOT_EXCEED_QUOTA]" || dataStr.startsWith("[EXCEED_QUOTA]");
+}
 
 /**
  * Decode one `data:` line from Qoder's SSE gateway.
@@ -37,6 +49,9 @@ export type QoderSsePayload = { type: "done" } | { type: "empty" } | { type: "pa
  */
 export function decodeQoderSseData(dataStr: string): QoderSsePayload {
   if (dataStr === "[DONE]") return { type: "done" };
+  // Notifications carry no chat content; qodercli consumes them out of band and
+  // keeps streaming, so they are not surfaced as model output.
+  if (dataStr.startsWith(NOTIFICATION_PREFIX) || isQuotaSentinel(dataStr)) return { type: "empty" };
 
   const envelope = JSON.parse(dataStr) as { statusCodeValue?: number; body?: string };
   if (envelope.statusCodeValue && envelope.statusCodeValue !== 200) {
@@ -52,6 +67,7 @@ export function decodeQoderSseData(dataStr: string): QoderSsePayload {
   const innerStr = envelope.body;
   if (innerStr === "[DONE]") return { type: "done" };
   if (!innerStr) return { type: "empty" };
+  if (innerStr.startsWith(NOTIFICATION_PREFIX) || isQuotaSentinel(innerStr)) return { type: "empty" };
 
   const value = JSON.parse(innerStr) as QoderChatChunk;
   if (value.error || (value.code && value.message && !value.choices)) {

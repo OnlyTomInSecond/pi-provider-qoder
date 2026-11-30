@@ -108,7 +108,15 @@ function buildParameters(
   modelConfig: QoderModelEntry,
   options?: SimpleStreamOptions,
 ): { parameters: Record<string, unknown>; thinkingEnabled: boolean } {
-  const parameters: Record<string, unknown> = { max_tokens: resolveMaxTokens(model, options) };
+  const parameters: Record<string, unknown> = {
+    max_tokens: resolveMaxTokens(model, options),
+    // qodercli sends the prompt size it is about to carry: the gateway prices
+    // and routes by this tier instead of guessing from the message list.
+    context_length: model.contextWindow,
+    // Prior thinking is replayed (see replayReasoning); letting the upstream
+    // keep it is what qodercli's `preserve_thinking` does.
+    preserve_thinking: true,
+  };
   if (options?.temperature !== undefined) parameters.temperature = options.temperature;
 
   const requestedLevel = options?.reasoning;

@@ -37,8 +37,16 @@ type QoderContent = string | Array<QoderTextPart | QoderImagePart>;
 interface QoderMessage {
   role: "user" | "assistant" | "tool" | "system";
   content: QoderContent | null;
+  /**
+   * qodercli repeats an image-bearing `content` array under `contents`; the
+   * gateway accepts either shape, and sending both is what the official client
+   * does for vision turns.
+   */
+  contents?: Array<QoderTextPart | QoderImagePart>;
   tool_calls?: QoderToolCall[];
   tool_call_id?: string;
+  /** qodercli marks a failed tool result so the model can tell it from success. */
+  is_error?: boolean;
   /**
    * Prior-turn reasoning, sent as a top-level field exactly like the official
    * qodercli does (`reasoning_content` on the assistant message). Never inline
@@ -288,6 +296,7 @@ export function transformMessagesForQoder(
           role: "tool",
           tool_call_id: mapToolCallId(toolCallId),
           content: getContentText(tr),
+          ...(tr.isError ? { is_error: true } : {}),
         });
         for (const img of getContentImages(tr)) {
           imageBlocks.push(toImagePart(img));
@@ -296,16 +305,15 @@ export function transformMessagesForQoder(
       i = j - 1;
 
       if (imageBlocks.length > 0) {
-        normalizedMessages.push({
-          role: "user",
-          content: [
-            {
-              type: "text",
-              text: `[${imageBlocks.length} image${imageBlocks.length === 1 ? "" : "s"} returned by the previous tool call]`,
-            },
-            ...imageBlocks,
-          ],
-        });
+        const parts: Array<QoderTextPart | QoderImagePart> = [
+          {
+            type: "text",
+            text: `[${imageBlocks.length} image${imageBlocks.length === 1 ? "" : "s"} returned by the previous tool call]`,
+          },
+          ...imageBlocks,
+        ];
+        // qodercli sends image-bearing parts under both `content` and `contents`.
+        normalizedMessages.push({ role: "user", content: parts, contents: parts });
       }
     }
   }

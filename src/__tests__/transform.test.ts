@@ -691,3 +691,42 @@ describe("transformMessagesForQoder tool call ID rewriting", () => {
     expect(result.map((m) => (m as { role: string }).role)).toEqual(["user", "user"]);
   });
 });
+
+describe("qodercli wire parity", () => {
+  it("marks a failed tool result with is_error", () => {
+    const messages = transformMessagesForQoder([
+      { role: "user", content: "go" },
+      { role: "assistant", content: [{ type: "toolCall", id: "call_1", name: "read", arguments: {} }] },
+      { role: "toolResult", toolCallId: "call_1", toolName: "read", content: [], isError: true, timestamp: 0 },
+    ] as never);
+    expect(messages.at(-1)).toMatchObject({ role: "tool", tool_call_id: "call_1", is_error: true });
+  });
+
+  it("omits is_error on a successful tool result", () => {
+    const messages = transformMessagesForQoder([
+      { role: "user", content: "go" },
+      { role: "assistant", content: [{ type: "toolCall", id: "call_1", name: "read", arguments: {} }] },
+      { role: "toolResult", toolCallId: "call_1", toolName: "read", content: [], isError: false, timestamp: 0 },
+    ] as never);
+    expect(messages.at(-1)).not.toHaveProperty("is_error");
+  });
+
+  it("sends tool images under both content and contents like qodercli", () => {
+    const messages = transformMessagesForQoder([
+      { role: "user", content: "go" },
+      { role: "assistant", content: [{ type: "toolCall", id: "call_1", name: "read", arguments: {} }] },
+      {
+        role: "toolResult",
+        toolCallId: "call_1",
+        toolName: "read",
+        content: [{ type: "image", data: "AAAA", mimeType: "image/png" }],
+        isError: false,
+        timestamp: 0,
+      },
+    ] as never);
+    const user = messages.at(-1) as { role: string; content: unknown; contents?: unknown };
+    expect(user.role).toBe("user");
+    expect(user.contents).toEqual(user.content);
+    expect(user.contents).toContainEqual({ type: "image_url", image_url: { url: "data:image/png;base64,AAAA" } });
+  });
+});

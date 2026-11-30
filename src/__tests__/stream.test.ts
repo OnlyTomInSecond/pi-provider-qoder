@@ -128,10 +128,12 @@ describe("streamQoder", () => {
 
   it("sends the internal upstream key for a friendly model id", async () => {
     globalThis.fetch = mockFetch(SUCCESS_SSE);
-    await consume(streamQoder(makeModel("qoder", "Lite"), makeContext(), { apiKey: "fake" }));
+    const model = { ...makeModel("qoder", "Lite"), name: "Lite" } as ReturnType<typeof makeModel>;
+    await consume(streamQoder(model, makeContext(), { apiKey: "fake" }));
 
     const init = vi.mocked(globalThis.fetch).mock.calls[0][1];
-    expect(init?.headers).toEqual(expect.objectContaining({ "X-Model-Key": "lite" }));
+    // qodercli tags the call with the resolved display name and run identity.
+    expect(init?.headers).toEqual(expect.objectContaining({ "X-Qoder-Model": "Lite" }));
 
     const body = decodeQoderBody(init) as {
       chat_context: { extra: { modelConfig: { key: string } } };
