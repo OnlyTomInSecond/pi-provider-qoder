@@ -11,9 +11,16 @@ import {
   sseEnvelope as envelope,
   errorOf,
   finishChunk,
+  isBusinessFinishCall,
   makeContext,
   makeModel,
 } from "./helpers.js";
+
+/** Count the streamed model requests, i.e. every fetch call except the run's closing event. */
+function modelCalls(mock: unknown = globalThis.fetch): number {
+  const { mock: spy } = mock as { mock: { calls: Array<[unknown, RequestInit?]> } };
+  return spy.calls.filter(([input]) => !isBusinessFinishCall(input)).length;
+}
 
 vi.mock("../auth/oauth.js", () => ({
   resolveQoderIdentity: vi.fn().mockResolvedValue({
@@ -64,7 +71,10 @@ type FetchStep = string | { body: string; status: number };
 
 function mockFetchSequence(steps: FetchStep[]): typeof fetch {
   const queue = [...steps];
-  return vi.fn(async () => {
+  return vi.fn(async (url) => {
+    // The run's closing BUSINESS_FINISH event is a separate POST: answer it
+    // without consuming the model-request queue or shifting the call counts.
+    if (isBusinessFinishCall(url)) return new Response("{}", { status: 200 });
     const step = queue.length > 1 ? queue.shift() : queue[0];
     if (step === undefined) throw new Error("mock fetch queue is empty");
     if (typeof step === "string") {
@@ -121,7 +131,7 @@ describe("streamQoder model-busy recovery", () => {
     globalThis.fetch = mockFetchSequence([busySse({ retryAfterSeconds: 0 }), SUCCESS_SSE]);
     const events = await consume(streamQoder(makeModel(), makeContext(), { apiKey: "fake" }));
 
-    expect(vi.mocked(globalThis.fetch)).toHaveBeenCalledTimes(2);
+    expect(modelCalls()).toBe(2);
     expect(doneOf(events).content.find((c) => c.type === "text")).toMatchObject({ text: "pong" });
     expect(events.filter((e) => e.type === "start")).toHaveLength(1);
     expect(events.filter((e) => e.type === "done" || e.type === "error")).toHaveLength(1);
@@ -169,7 +179,7 @@ describe("streamQoder model-busy recovery", () => {
     const events = await consume(streamQoder(makeModel(), makeContext(), { apiKey: "fake" }));
     const message = errorOf(events);
 
-    expect(vi.mocked(globalThis.fetch)).toHaveBeenCalledTimes(3);
+    expect(modelCalls()).toBe(3);
     expect(message.errorMessage).toMatch(/model is busy/);
     expect(message.errorMessage).toMatch(/10605/);
     expect(message.errorMessage).toMatch(/attempts=3/);
@@ -179,12 +189,12 @@ describe("streamQoder model-busy recovery", () => {
   it("honors an explicit retry budget of 0 and 1", async () => {
     globalThis.fetch = mockFetchSequence([busySse({ retryAfterSeconds: 0 })]);
     let events = await consume(streamQoder(makeModel(), makeContext(), { apiKey: "fake", maxRetries: 0 }));
-    expect(vi.mocked(globalThis.fetch)).toHaveBeenCalledTimes(1);
+    expect(modelCalls()).toBe(1);
     expect(errorOf(events).errorMessage).toMatch(/attempts=1/);
 
     globalThis.fetch = mockFetchSequence([busySse({ retryAfterSeconds: 0 })]);
     events = await consume(streamQoder(makeModel(), makeContext(), { apiKey: "fake", maxRetries: 1 }));
-    expect(vi.mocked(globalThis.fetch)).toHaveBeenCalledTimes(2);
+    expect(modelCalls()).toBe(2);
     expect(errorOf(events).errorMessage).toMatch(/attempts=2/);
   });
 
@@ -193,7 +203,7 @@ describe("streamQoder model-busy recovery", () => {
     const events = await consume(streamQoder(makeModel(), makeContext(), { apiKey: "fake" }));
     const message = errorOf(events);
 
-    expect(vi.mocked(globalThis.fetch)).toHaveBeenCalledTimes(1);
+    expect(modelCalls()).toBe(1);
     expect(message.errorMessage).toMatch(/requested delay 30000ms/);
     expect(message.errorMessage).toMatch(/exceeds local cap 5000ms/);
     expect(isRetryableAssistantError(message)).toBe(true);
@@ -202,7 +212,7 @@ describe("streamQoder model-busy recovery", () => {
   it("respects a smaller caller-provided maxRetryDelayMs", async () => {
     globalThis.fetch = mockFetchSequence([busySse({ retryAfterSeconds: 3 })]);
     const events = await consume(streamQoder(makeModel(), makeContext(), { apiKey: "fake", maxRetryDelayMs: 1000 }));
-    expect(vi.mocked(globalThis.fetch)).toHaveBeenCalledTimes(1);
+    expect(modelCalls()).toBe(1);
     expect(errorOf(events).errorMessage).toMatch(/exceeds local cap 1000ms/);
   });
 
@@ -210,7 +220,7 @@ describe("streamQoder model-busy recovery", () => {
     globalThis.fetch = mockFetchSequence([busySse({ retryAfterSeconds: 0.001 }), SUCCESS_SSE]);
     const events = await consume(streamQoder(makeModel(), makeContext(), { apiKey: "fake", maxRetryDelayMs: 0 }));
 
-    expect(vi.mocked(globalThis.fetch)).toHaveBeenCalledTimes(2);
+    expect(modelCalls()).toBe(2);
     expect(doneOf(events).content.find((c) => c.type === "text")).toMatchObject({ text: "pong" });
   });
 
@@ -220,7 +230,7 @@ describe("streamQoder model-busy recovery", () => {
       streamQoder(makeModel(), makeContext(), { apiKey: "fake", maxRetryDelayMs: Number.NaN }),
     );
 
-    expect(vi.mocked(globalThis.fetch)).toHaveBeenCalledTimes(1);
+    expect(modelCalls()).toBe(1);
     expect(errorOf(events).errorMessage).toMatch(/exceeds local cap 5000ms/);
   });
 
@@ -228,7 +238,7 @@ describe("streamQoder model-busy recovery", () => {
     globalThis.fetch = mockFetchSequence([busySse({ retryAfterSeconds: 0 })]);
     const events = await consume(streamQoder(makeModel(), makeContext(), { apiKey: "fake", maxRetries: Number.NaN }));
 
-    expect(vi.mocked(globalThis.fetch)).toHaveBeenCalledTimes(3);
+    expect(modelCalls()).toBe(3);
     expect(errorOf(events).errorMessage).toMatch(/attempts=3/);
   });
 
@@ -237,7 +247,7 @@ describe("streamQoder model-busy recovery", () => {
     const events = await consume(streamQoder(makeModel(), makeContext(), { apiKey: "fake" }));
     const message = errorOf(events);
 
-    expect(vi.mocked(globalThis.fetch)).toHaveBeenCalledTimes(1);
+    expect(modelCalls()).toBe(1);
     expect(message.errorMessage).toMatch(/Upstream status 403/);
   });
 
@@ -245,7 +255,7 @@ describe("streamQoder model-busy recovery", () => {
     globalThis.fetch = mockFetchSequence([busySse({ code: "10604" }), SUCCESS_SSE]);
     const events = await consume(streamQoder(makeModel(), makeContext(), { apiKey: "fake" }));
 
-    expect(vi.mocked(globalThis.fetch)).toHaveBeenCalledTimes(1);
+    expect(modelCalls()).toBe(1);
     expect(errorOf(events).errorMessage).toMatch(/Upstream status 403/);
   });
 
@@ -266,7 +276,7 @@ describe("streamQoder model-busy recovery", () => {
     const events = await consume(streamQoder(makeModel(), makeContext(), { apiKey: "fake" }));
     const message = errorOf(events);
 
-    expect(vi.mocked(globalThis.fetch)).toHaveBeenCalledTimes(1);
+    expect(modelCalls()).toBe(1);
     expect(message.errorMessage).toMatch(/after partial output/);
     expect(isRetryableAssistantError(message)).toBe(false);
     expect(events.find((e) => e.type === "done")).toBeUndefined();
@@ -301,7 +311,7 @@ describe("streamQoder model-busy recovery", () => {
     const message = doneOf(events);
     const usage = message.usage as unknown as Record<string, unknown>;
 
-    expect(vi.mocked(globalThis.fetch)).toHaveBeenCalledTimes(2);
+    expect(modelCalls()).toBe(2);
     expect(message.stopReason).toBe("stop");
     expect(message.responseId).toBeUndefined();
     expect(message.responseModel).toBeUndefined();
@@ -333,7 +343,7 @@ describe("streamQoder model-busy recovery", () => {
     const message = errorOf(events);
     const usage = message.usage as unknown as Record<string, unknown>;
 
-    expect(vi.mocked(globalThis.fetch)).toHaveBeenCalledTimes(2);
+    expect(modelCalls()).toBe(2);
     expect(message.errorMessage).toMatch(/503/);
     expect(message.responseId).toBeUndefined();
     expect(message.usage.totalTokens).toBe(0);
@@ -346,11 +356,11 @@ describe("streamQoder model-busy recovery", () => {
     const pending = consume(streamQoder(makeModel(), makeContext(), { apiKey: "fake" }));
 
     await vi.advanceTimersByTimeAsync(1999);
-    expect(vi.mocked(globalThis.fetch)).toHaveBeenCalledTimes(1);
+    expect(modelCalls()).toBe(1);
     await vi.advanceTimersByTimeAsync(1);
     const events = await pending;
 
-    expect(vi.mocked(globalThis.fetch)).toHaveBeenCalledTimes(2);
+    expect(modelCalls()).toBe(2);
     expect(doneOf(events).content.find((c) => c.type === "text")).toMatchObject({ text: "pong" });
   });
 
@@ -361,7 +371,7 @@ describe("streamQoder model-busy recovery", () => {
 
     await vi.advanceTimersByTimeAsync(2000);
     const events = await pending;
-    expect(vi.mocked(globalThis.fetch)).toHaveBeenCalledTimes(2);
+    expect(modelCalls()).toBe(2);
     expect(vi.getTimerCount()).toBe(0);
     expect(errorOf(events).errorMessage).toMatch(/attempts=2/);
   });
@@ -377,7 +387,7 @@ describe("streamQoder model-busy recovery", () => {
     await vi.advanceTimersByTimeAsync(5000);
     const events = await pending;
 
-    expect(vi.mocked(globalThis.fetch)).toHaveBeenCalledTimes(1);
+    expect(modelCalls()).toBe(1);
     expect(events.filter((e) => e.type === "error")).toHaveLength(1);
     expect(errorOf(events).stopReason).toBe("aborted");
   });
@@ -426,7 +436,8 @@ describe("streamQoder model-busy recovery", () => {
         cancelled = true;
       },
     });
-    globalThis.fetch = vi.fn(async () => {
+    globalThis.fetch = vi.fn(async (url) => {
+      if (isBusinessFinishCall(url)) return new Response("{}", { status: 200 });
       const index = calls;
       calls += 1;
       if (index === 1) {
@@ -474,7 +485,7 @@ describe("harness retry integration", () => {
 
     // 3 provider attempts (default budget) + 1 harness retry that succeeds.
     expect(result.stopReason).toBe("stop");
-    expect(fetchMock).toHaveBeenCalledTimes(4);
+    expect(modelCalls(fetchMock)).toBe(4);
   });
 
   it("makes no harness retry when the harness budget is disabled", async () => {
@@ -485,6 +496,6 @@ describe("harness retry integration", () => {
 
     expect(result.stopReason).toBe("error");
     expect(result.errorMessage).toMatch(/model is busy/);
-    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(modelCalls(fetchMock)).toBe(3);
   });
 });

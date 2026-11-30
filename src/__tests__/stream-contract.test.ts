@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cacheQoderIdentityForTest, clearQoderAuthMemCache } from "../auth/oauth.js";
 import { staticModels } from "../catalog.js";
 import { streamQoder } from "../protocol/stream.js";
-import { decodeQoderBody, sseEnvelope } from "./helpers.js";
+import { decodeQoderBody, isBusinessFinishCall, sseEnvelope } from "./helpers.js";
 
 const model = staticModels.find((model) => model.id === "Lite") as Model<Api>;
 const context = normalizeContext({ messages: [{ role: "user", content: "hi", timestamp: 0 }] });
@@ -44,8 +44,9 @@ function run(options: SimpleStreamOptions, selected = model) {
 describe("pi request contract", () => {
   it.each(["replace", "mutate"])("runs onPayload before signing (%s)", async (kind) => {
     let init: RequestInit | undefined;
-    const fetch = vi.fn(async (_url, request) => {
-      init = request;
+    const fetch = vi.fn(async (url, request) => {
+      // The run's closing event is a second POST; only the chat call is asserted.
+      if (!isBusinessFinishCall(url)) init = request;
       return new Response(success);
     }) as typeof globalThis.fetch;
     const onPayload = vi.fn(async (value: unknown) => {
@@ -130,8 +131,10 @@ describe("pi request contract", () => {
     const result = await run(
       {
         fetch: vi.fn(async (input, init) => {
-          url = input;
-          headers = new Headers(init?.headers);
+          if (!isBusinessFinishCall(input)) {
+            url = input;
+            headers = new Headers(init?.headers);
+          }
           return new Response(success);
         }),
         headers: { "x-test": "caller", "cache-control": null, ACCEPT: "text/event-stream" },
@@ -152,7 +155,8 @@ describe("pi request contract", () => {
       String(input).includes("userinfo") ? new Response(JSON.stringify({ id: "user" })) : new Response(success),
     );
     expect((await run({ fetch })).stopReason).toBe("stop");
-    expect(fetch).toHaveBeenCalledTimes(2);
+    // userinfo + chat + the run's closing event, all on the injected transport.
+    expect(fetch.mock.calls.filter(([input]) => !isBusinessFinishCall(input))).toHaveLength(2);
     expect(globalThis.fetch).not.toHaveBeenCalled();
   });
 
@@ -252,7 +256,9 @@ describe("pi request contract", () => {
     let chatCalls = 0;
     const partial = envelope({ choices: [{ delta: { reasoning_content: "already thought" } }] });
     const continued = `${text("continued")}data: [DONE]\n\n`;
-    const fetch = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+    const fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      // The run's closing event also POSTs; count only the model requests.
+      if (isBusinessFinishCall(input)) return new Response("{}", { status: 200 });
       chatCalls++;
       const payload = decodeBody(init?.body);
       requests.push(JSON.parse(JSON.stringify(payload)) as Record<string, unknown>);

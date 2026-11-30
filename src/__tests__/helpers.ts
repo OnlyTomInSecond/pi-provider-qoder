@@ -30,6 +30,14 @@ export function sseEnvelope(body: unknown, statusCodeValue = 200, statusCode = "
 
 export const DONE_SSE = sseEnvelope("[DONE]");
 
+/**
+ * URL of the run's closing BUSINESS_FINISH event. A stream posts it after its last
+ * model request, so transcripts that inspect raw fetch calls must ignore it.
+ */
+export function isBusinessFinishCall(input: unknown): boolean {
+  return String(input).includes("/service/business/finish");
+}
+
 export function chunk(delta: object, extra: object = {}): object {
   return {
     choices: [{ delta, index: 0 }],

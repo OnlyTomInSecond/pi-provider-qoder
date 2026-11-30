@@ -10,6 +10,7 @@ import {
 } from "@earendil-works/pi-ai";
 import { providerHeadersToRecord } from "@earendil-works/pi-ai/utils/headers";
 import { RequestAbortScope } from "../abort.js";
+import type { QoderIdentity } from "../auth/oauth.js";
 import { resolveQoderIdentity } from "../auth/oauth.js";
 import { getCachedModelConfig } from "../catalog.js";
 import { buildAuthHeaders, getMachineId } from "../cosy.js";
@@ -18,12 +19,14 @@ import { readResponseText, withAbort } from "../http.js";
 import { resolveStreamDeltaIntervalMs, resolveStreamIdleTimeoutMs } from "../qoder-settings.js";
 import { getQoderChatURL, getQoderModeForProvider, getQoderRegionConfig } from "../region.js";
 import { MAX_STREAM_BUFFER_LENGTH, yieldToEventLoop } from "../util.js";
+import { finishQoderRun } from "./business.js";
 import { DeltaCoalescer } from "./delta-coalescer.js";
 import { type DsmlParserEvent, DsmlToolCallParser } from "./dsml.js";
 import { qoderEncodeBodyAsync } from "./encoding.js";
 import { parseModelBusyRejection, QoderModelBusyError, resolveModelBusyLimits, sleepWithAbort } from "./model-busy.js";
 import { buildQoderChatRequest, isResumeAttempt, QODER_RESUME_ATTEMPT } from "./request-builder.js";
 import { buildContinuationContext, hasGeneratedContent, isResumableTimeout, relayContinuation } from "./resume.js";
+import { type QoderRunBusiness, runTerminalStage } from "./run-state.js";
 import { decodeQoderSseData } from "./sse.js";
 import { isDegenerateDsmlTurn } from "./thinking.js";
 import { isThinkingRequested, ThinkingSink } from "./thinking-sink.js";
@@ -130,6 +133,8 @@ export function streamQoder(
     return true;
   };
   let effectiveSessionID: string | undefined;
+  /** Request identity + credentials needed by the run's closing event. */
+  let sessionIdentity: { identity: QoderIdentity; authToken: string; fetch?: typeof fetch } | undefined;
 
   (async () => {
     try {
@@ -186,6 +191,7 @@ export function streamQoder(
       const reqBody = request.body;
       const qoderModel = request.upstreamModel;
       effectiveSessionID = request.sessionID;
+      sessionIdentity = { identity, authToken: accessToken, fetch: options?.fetch };
 
       // Hooks see the logical JSON payload, not Qoder's encoded wire bytes.
       // Sign only after replacement/mutation so COSY hashes describe the actual body.
@@ -525,12 +531,31 @@ export function streamQoder(
         // Release the connection before reporting completion: a recovery retry
         // must not leave the previous attempt's socket open.
         await releaseBody();
+        // Close the run like qodercli: only once its last model request is done,
+        // i.e. when the turn does not hand control back through tool calls. A
+        // tool-call turn keeps the run open for the next round. Detached and
+        // best-effort so it can neither fail nor delay the completion event.
+        if (output.stopReason !== "toolUse") finishRun(payload, output.stopReason);
         pushEvent({
           type: "done",
           reason: output.stopReason,
           message: output,
         });
         stream.end();
+      };
+
+      /** Post the run's closing BUSINESS_FINISH event; best-effort and detached. */
+      const finishRun = (activePayload: object, stopReason: string): void => {
+        const business = (activePayload as { business?: QoderRunBusiness }).business;
+        const identity = sessionIdentity;
+        if (!business?.id || !identity) return;
+        void finishQoderRun(
+          providerMode,
+          { sessionID: effectiveSessionID ?? request.sessionID, business, stage: runTerminalStage(stopReason) },
+          identity.identity,
+          identity.authToken,
+          identity.fetch,
+        );
       };
 
       for (let attempt = 0; ; attempt++) {

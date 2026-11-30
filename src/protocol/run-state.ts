@@ -39,7 +39,7 @@ export interface QoderRunBusiness {
   id: string;
   name: string;
   begin_at: number;
-  stage: "init" | "start" | "processing";
+  stage: QoderRunStage;
   /**
    * Upstream model key the run was started with (`dfmodel`, `auto`, ...).
    * qodercli attaches it to the run's business identity (and repeats it in the
@@ -48,6 +48,15 @@ export interface QoderRunBusiness {
    */
   model_key: string;
 }
+
+/**
+ * qodercli's run lifecycle stages: `init` at creation, `start` on the first
+ * model request, `processing` on every later one, plus the terminal
+ * `complete`/`abort`/`error` set by the run's closing BUSINESS_FINISH event.
+ */
+export type QoderRunStage = "init" | "start" | "processing" | QoderRunTerminalStage;
+/** Stages a finished run may end in. */
+export type QoderRunTerminalStage = "complete" | "abort" | "error";
 
 interface QoderRunState {
   requestSetId: string;
@@ -139,6 +148,16 @@ export interface QoderRunIdentity {
   requestSetId: string;
   /** Run-scoped business object, stable id/name/begin_at with advancing stage. */
   business: QoderRunBusiness;
+}
+
+/**
+ * Map a finished stream's stop reason onto qodercli's terminal run stage
+ * (`IDc`): an abort is `abort`, an error is `error`, everything else `complete`.
+ */
+export function runTerminalStage(stopReason: string): QoderRunTerminalStage {
+  if (stopReason === "aborted") return "abort";
+  if (stopReason === "error") return "error";
+  return "complete";
 }
 
 /**
