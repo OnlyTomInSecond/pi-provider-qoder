@@ -268,9 +268,6 @@ export function buildQoderChatRequest(input: QoderChatRequestInput): QoderChatRe
     session_type: "qodercli",
     agent_id: "agent_common",
     task_id: "common",
-    code_language: "",
-    chat_prompt: "",
-    image_urls: null,
     aliyun_user_type: "",
     // qodercli's `resolveSystem()`: the transcript's leading system messages,
     // folded into one string. The gateway additionally honors the leading
