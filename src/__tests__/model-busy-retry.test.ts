@@ -1,6 +1,7 @@
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import { isRetryableAssistantError, retryAssistantCall } from "@earendil-works/pi-ai/utils/retry";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { awaitQoderQueue, isQueueReady, parseQueueStatus } from "../protocol/model-busy.js";
 import { parseModelBusyRejection, streamQoder } from "../protocol/stream.js";
 import {
   chunk,
@@ -12,14 +13,21 @@ import {
   errorOf,
   finishChunk,
   isBusinessFinishCall,
+  isQueueProbeCall,
   makeContext,
   makeModel,
+  QUEUE_READY,
 } from "./helpers.js";
 
 /** Count the streamed model requests, i.e. every fetch call except the run's closing event. */
+/** The chat POSTs, i.e. neither the run's closing event nor the queue probe. */
+function chatCalls(mock: unknown = globalThis.fetch): Array<[unknown, RequestInit | undefined]> {
+  const { mock: spy } = mock as { mock: { calls: Array<[unknown, RequestInit | undefined]> } };
+  return spy.calls.filter(([input]) => !isBusinessFinishCall(input) && !isQueueProbeCall(input));
+}
+
 function modelCalls(mock: unknown = globalThis.fetch): number {
-  const { mock: spy } = mock as { mock: { calls: Array<[unknown, RequestInit?]> } };
-  return spy.calls.filter(([input]) => !isBusinessFinishCall(input)).length;
+  return chatCalls(mock).length;
 }
 
 vi.mock("../auth/oauth.js", () => ({
@@ -75,6 +83,9 @@ function mockFetchSequence(steps: FetchStep[]): typeof fetch {
     // The run's closing BUSINESS_FINISH event is a separate POST: answer it
     // without consuming the model-request queue or shifting the call counts.
     if (isBusinessFinishCall(url)) return new Response("{}", { status: 200 });
+    // The busy-recovery queue probe reports capacity immediately in these
+    // cases; queue waiting itself is covered by the queue tests.
+    if (isQueueProbeCall(url)) return new Response(JSON.stringify(QUEUE_READY), { status: 200 });
     const step = queue.length > 1 ? queue.shift() : queue[0];
     if (step === undefined) throw new Error("mock fetch queue is empty");
     if (typeof step === "string") {
@@ -141,7 +152,7 @@ describe("streamQoder model-busy recovery", () => {
     globalThis.fetch = mockFetchSequence([busySse({ retryAfterSeconds: 0 }), SUCCESS_SSE]);
     await consume(streamQoder(makeModel(), makeContext(), { apiKey: "fake" }));
 
-    const calls = vi.mocked(globalThis.fetch).mock.calls;
+    const calls = chatCalls();
     const first = decodeRequestBody(calls[0][1]);
     const second = decodeRequestBody(calls[1][1]);
 
@@ -160,7 +171,7 @@ describe("streamQoder model-busy recovery", () => {
     globalThis.fetch = mockFetchSequence([busySse({ retryAfterSeconds: 0 }), SUCCESS_SSE]);
     await consume(streamQoder(makeModel(), makeContext(), { apiKey: "fake" }));
 
-    const [first, second] = vi.mocked(globalThis.fetch).mock.calls;
+    const [first, second] = chatCalls();
     const firstInit = first[1] as RequestInit;
     const secondInit = second[1] as RequestInit;
     const firstHash = (firstInit.headers as Record<string, string>)["Cosy-Bodyhash"];
@@ -438,6 +449,9 @@ describe("streamQoder model-busy recovery", () => {
     });
     globalThis.fetch = vi.fn(async (url) => {
       if (isBusinessFinishCall(url)) return new Response("{}", { status: 200 });
+      // The busy-recovery queue probe reports capacity immediately in these
+      // cases; queue waiting itself is covered by the queue tests.
+      if (isQueueProbeCall(url)) return new Response(JSON.stringify(QUEUE_READY), { status: 200 });
       const index = calls;
       calls += 1;
       if (index === 1) {
@@ -497,5 +511,51 @@ describe("harness retry integration", () => {
     expect(result.stopReason).toBe("error");
     expect(result.errorMessage).toMatch(/model is busy/);
     expect(modelCalls(fetchMock)).toBe(3);
+  });
+});
+
+describe("queue probe", () => {
+  const globalFetch = globalThis.fetch;
+  afterEach(() => {
+    globalThis.fetch = globalFetch;
+    vi.restoreAllMocks();
+  });
+
+  it("reads only the flags qodercli's probe reports", () => {
+    expect(parseQueueStatus({ isQueued: true, serviceAvailable: false, retryAfterSeconds: 2 })).toEqual({
+      isQueued: true,
+      serviceAvailable: false,
+      retryAfterSeconds: 2,
+    });
+    expect(parseQueueStatus({ isQueued: "yes", queueCount: 3 })).toEqual({});
+    expect(parseQueueStatus(null)).toEqual({});
+  });
+
+  it("treats only 'not queued' + 'not unavailable' as ready", () => {
+    expect(isQueueReady({ isQueued: false, serviceAvailable: true })).toBe(true);
+    expect(isQueueReady({ isQueued: false })).toBe(true);
+    expect(isQueueReady({ isQueued: true })).toBe(false);
+    expect(isQueueReady({ isQueued: false, serviceAvailable: false })).toBe(false);
+    expect(isQueueReady({})).toBe(false);
+  });
+
+  it("polls the queue until it reports capacity", async () => {
+    const answers = [
+      { isQueued: true, retryAfterSeconds: 0.01 },
+      { isQueued: false, serviceAvailable: true },
+    ];
+    const probe = vi.fn(async () => answers.shift());
+    await awaitQoderQueue(probe, new AbortController().signal, 0);
+    expect(probe).toHaveBeenCalledTimes(2);
+  });
+
+  it("degrades to the plain hint wait when the probe fails", async () => {
+    const probe = vi.fn(async () => {
+      throw new Error("endpoint missing");
+    });
+    const started = Date.now();
+    await awaitQoderQueue(probe, new AbortController().signal, 10);
+    expect(probe).toHaveBeenCalledTimes(1);
+    expect(Date.now() - started).toBeGreaterThanOrEqual(9);
   });
 });

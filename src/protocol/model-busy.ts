@@ -27,6 +27,60 @@ export interface ModelBusyQueueSnapshot {
   retryAfterMs?: number;
 }
 
+/**
+ * One answer from qodercli's queue probe
+ * (`GET /algo/api/v2/service/ask/queue/status`). The upstream nests the payload
+ * under `data`/`result`/`body`; the caller flattens it, so only the fields
+ * qodercli reads are modeled here.
+ */
+export interface QoderQueueStatus {
+  isQueued?: boolean;
+  serviceAvailable?: boolean;
+  retryAfterSeconds?: number;
+}
+
+/** Shorter pole; also the fallback when the server sends no hint. */
+const QUEUE_POLL_MS = 5_000;
+/** qodercli's own cap for a single wait before re-polling. */
+const QUEUE_POLL_MAX_MS = 30_000;
+/** qodercli never retries sooner than this when the server asks for a delay. */
+const QUEUE_POLL_MIN_MS = 500;
+
+type Json = Record<string, unknown>;
+
+function asObject(value: unknown): Json | undefined {
+  return value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Json) : undefined;
+}
+
+/** Keep only the queue flags qodercli's `Xnd` reads, tolerating a missing payload. */
+export function parseQueueStatus(value: unknown): QoderQueueStatus {
+  const queue = asObject(value);
+  if (!queue) return {};
+  const { isQueued, serviceAvailable, retryAfterSeconds } = queue;
+  return {
+    ...(typeof isQueued === "boolean" ? { isQueued } : {}),
+    ...(typeof serviceAvailable === "boolean" ? { serviceAvailable } : {}),
+    ...(typeof retryAfterSeconds === "number" && Number.isFinite(retryAfterSeconds) ? { retryAfterSeconds } : {}),
+  };
+}
+
+/**
+ * True when the probe says the model can take the request now, i.e. NOT queued
+ * and not reported unavailable (qodercli's `wait()` exit condition).
+ */
+export function isQueueReady(status: QoderQueueStatus): boolean {
+  return status.isQueued === false && status.serviceAvailable !== false;
+}
+
+/**
+ * Delay before the next probe: the server's hint prefers a long wait, the short
+ * pole caps it, and qodercli's 30s bound keeps a single sleep sane.
+ */
+export function queuePollDelayMs(status: QoderQueueStatus): number {
+  const hint = status.retryAfterSeconds;
+  return hint !== undefined && hint > 0 ? Math.min(hint * 1000, QUEUE_POLL_MAX_MS) : QUEUE_POLL_MS;
+}
+
 /** Parse `unknown | JSON string` layers until an object is found (bounded). */
 function parseJsonObject(value: unknown, depth = 0): Record<string, unknown> | undefined {
   if (depth > 4) return undefined;
@@ -116,4 +170,49 @@ export function resolveModelBusyLimits(options?: SimpleStreamOptions): {
       ? Math.min(MODEL_BUSY_MAX_WAIT_MS, requestedMaxWaitMs)
       : MODEL_BUSY_MAX_WAIT_MS;
   return { retries, maxWaitMs };
+}
+
+/**
+ * Wait for a busy model exactly like qodercli's `wait()`: probe the queue
+ * endpoint, and while it is not ready, sleep for the server's hint (bounded)
+ * and probe again.
+ *
+ * A ready probe still honours the rejection's own hint (qodercli's `EKs` clamp),
+ * so the retry keeps the server's pacing instead of hammering the model.
+ *
+ * The probe is an optimization, not a requirement: a probe that throws is never
+ * re-probed (the endpoint is optional), so the wait degrades to the rejection's
+ * own hint. The caller's abort signal still ends the wait.
+ */
+export async function awaitQoderQueue(
+  status: (signal: AbortSignal) => Promise<unknown>,
+  signal: AbortSignal,
+  retryAfterMs = 0,
+): Promise<void> {
+  signal.throwIfAborted();
+  // A hint longer than the poll cap means "come back later", not "spin now".
+  if (retryAfterMs > QUEUE_POLL_MAX_MS) {
+    await sleepWithAbort(retryAfterMs, signal);
+    return;
+  }
+  let current: QoderQueueStatus | undefined;
+  try {
+    current = parseQueueStatus(await status(signal));
+  } catch {
+    // No usable probe: keep the old behaviour, one hint-based sleep.
+    await sleepWithAbort(retryAfterMs, signal);
+    return;
+  }
+  if (current && isQueueReady(current)) {
+    if (retryAfterMs > 0) await sleepWithAbort(Math.max(QUEUE_POLL_MIN_MS, retryAfterMs), signal);
+    return;
+  }
+  while (!isQueueReady(current)) {
+    await sleepWithAbort(queuePollDelayMs(current), signal);
+    try {
+      current = parseQueueStatus(await status(signal));
+    } catch {
+      return;
+    }
+  }
 }

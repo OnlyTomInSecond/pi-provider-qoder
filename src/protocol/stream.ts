@@ -15,15 +15,15 @@ import { resolveQoderIdentity } from "../auth/oauth.js";
 import { getCachedModelConfig } from "../catalog.js";
 import { buildAuthHeaders, getMachineId } from "../cosy.js";
 import type { QoderProvider } from "../credits.js";
-import { readResponseText, withAbort } from "../http.js";
+import { fetchQoderJson, readResponseText, withAbort } from "../http.js";
 import { resolveStreamDeltaIntervalMs, resolveStreamIdleTimeoutMs } from "../qoder-settings.js";
-import { getQoderChatURL, getQoderModeForProvider, getQoderRegionConfig } from "../region.js";
+import { getQoderChatURL, getQoderModeForProvider, getQoderQueueStatusURL, getQoderRegionConfig } from "../region.js";
 import { MAX_STREAM_BUFFER_LENGTH, yieldToEventLoop } from "../util.js";
 import { finishQoderRun } from "./business.js";
 import { DeltaCoalescer } from "./delta-coalescer.js";
 import { type DsmlParserEvent, DsmlToolCallParser } from "./dsml.js";
 import { qoderEncodeBodyAsync } from "./encoding.js";
-import { parseModelBusyRejection, QoderModelBusyError, resolveModelBusyLimits, sleepWithAbort } from "./model-busy.js";
+import { awaitQoderQueue, parseModelBusyRejection, QoderModelBusyError, resolveModelBusyLimits } from "./model-busy.js";
 import { buildQoderChatRequest, isResumeAttempt, QODER_RESUME_ATTEMPT } from "./request-builder.js";
 import { buildContinuationContext, hasGeneratedContent, isResumableTimeout, relayContinuation } from "./resume.js";
 import { type QoderRunBusiness, runTerminalStage } from "./run-state.js";
@@ -583,7 +583,38 @@ export function streamQoder(
             );
           }
           await releaseBody();
-          await sleepWithAbort(requestedWaitMs, abortScope.signal);
+          // qodercli recovers from a busy model by waiting for the queue to
+          // report capacity, not by sleeping blindly: probe the queue endpoint
+          // and re-check it until ready (any probe failure falls back to the
+          // plain hint-based sleep).
+          await awaitQoderQueue(
+            async (signal) => {
+              const url = new URL(getQoderQueueStatusURL(providerMode));
+              url.searchParams.set("requestSetId", reqBody.request_set_id as string);
+              url.searchParams.set("modelKey", qoderModel);
+              const headers = buildAuthHeaders(null, url.toString(), {
+                userID: identity.userID,
+                authToken: accessToken,
+                name: identity.name,
+                email: identity.email,
+                machineID: identity.machineID,
+              });
+              return fetchQoderJson<unknown>(
+                url.toString(),
+                {
+                  headers: {
+                    Accept: "application/json",
+                    "X-Request-ID": request.body.request_id as string,
+                    "X-Session-ID": request.sessionID,
+                    ...headers,
+                  },
+                },
+                { signal, fetch: options?.fetch, timeoutMs: modelBusyMaxWaitMs },
+              );
+            },
+            abortScope.signal,
+            requestedWaitMs,
+          );
           // Covers an abort that lands between the wait and the next attempt.
           throwIfAborted();
           // qodercli resets request_id and chat_record_id to ONE new value per

@@ -90,6 +90,11 @@ export function getQoderUsageURL(mode: QoderMode): string {
   return `${getQoderRegionConfig(mode).openApiUrl}/api/v2/quota/usage`;
 }
 
+/** qodercli's queue probe, polled while a busy model waits for capacity. */
+export function getQoderQueueStatusURL(mode: QoderMode): string {
+  return `${getQoderBaseUrl(mode)}algo/api/v2/service/ask/queue/status`;
+}
+
 export function getQoderRefreshURL(mode: QoderMode): string {
   return `${getQoderRegionConfig(mode).centerUrl}/algo/api/v3/user/refresh_token`;
 }

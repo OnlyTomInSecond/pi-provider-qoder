@@ -38,6 +38,14 @@ export function isBusinessFinishCall(input: unknown): boolean {
   return String(input).includes("/service/business/finish");
 }
 
+/** URL of qodercli's queue probe, polled while a busy model waits. */
+export function isQueueProbeCall(input: unknown): boolean {
+  return String(input).includes("/service/ask/queue/status");
+}
+
+/** A queue answer that means "the model can take the request now". */
+export const QUEUE_READY = { isQueued: false, serviceAvailable: true } as const;
+
 export function chunk(delta: object, extra: object = {}): object {
   return {
     choices: [{ delta, index: 0 }],
