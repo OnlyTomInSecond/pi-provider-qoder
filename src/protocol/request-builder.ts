@@ -110,8 +110,10 @@ function buildParameters(
 ): { parameters: Record<string, unknown>; thinkingEnabled: boolean } {
   const parameters: Record<string, unknown> = {
     max_tokens: resolveMaxTokens(model, options),
-    // qodercli sends the prompt size it is about to carry: the gateway prices
-    // and routes by this tier instead of guessing from the message list.
+    // qodercli's `context_length` reports the context window the model was
+    // configured with (its `max_input_tokens`). Ours is the tier pi compacts at,
+    // which is what this plugin already tells the gateway through model_config;
+    // keep both consistent so a request never claims a tier it is not using.
     context_length: model.contextWindow,
   };
   if (options?.temperature !== undefined) parameters.temperature = options.temperature;
