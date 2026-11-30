@@ -25,6 +25,9 @@ export class RequestAbortScope {
   private requestTimer: ReturnType<typeof setTimeout> | undefined;
   private idleTimer: ReturnType<typeof setTimeout> | undefined;
   private idleTimeoutMs = 0;
+  /** Deadline for the first streamed byte; replaced by `idleTimeoutMs` after it. */
+  private firstPayloadTimeoutMs = 0;
+  private sawFirstPayload = false;
 
   constructor(options: RequestAbortScopeOptions = {}) {
     const combined = combineAbortSignals([
@@ -49,21 +52,35 @@ export class RequestAbortScope {
   }
 
   /**
-   * Start the idle deadline. The timer aborts the request when no chunk arrives
-   * for `timeoutMs`, covering a silently stalled SSE body.
+   * Start the idle deadline. Before the first chunk the shorter
+   * `firstPayloadTimeoutMs` applies (qodercli's `firstPayloadTimeoutMs`); once
+   * the reply is flowing the longer inter-chunk budget applies (its
+   * `bodyIdleTimeout`), so a model that thinks for minutes mid-reply is not
+   * killed at the first-payload deadline.
    */
-  startIdleWatch(timeoutMs: number): void {
+  startIdleWatch(timeoutMs: number, firstPayloadTimeoutMs = timeoutMs): void {
     this.idleTimeoutMs = timeoutMs;
-    this.resetIdle();
+    this.firstPayloadTimeoutMs = Math.min(firstPayloadTimeoutMs, timeoutMs);
+    this.sawFirstPayload = false;
+    this.armIdle(this.firstPayloadTimeoutMs);
   }
 
   /** Restart the idle deadline after a chunk; a no-op before `startIdleWatch`. */
   resetIdle(): void {
     if (this.idleTimeoutMs <= 0) return;
+    this.sawFirstPayload = true;
+    this.armIdle(this.idleTimeoutMs);
+  }
+
+  /** (Re)arm the deadline for the phase the scope is currently in. */
+  private armIdle(timeoutMs: number): void {
+    if (timeoutMs <= 0) return;
     if (this.idleTimer) clearTimeout(this.idleTimer);
     this.idleTimer = setTimeout(() => {
-      this.idleController.abort(new Error("Qoder stream idle timeout"));
-    }, this.idleTimeoutMs);
+      this.idleController.abort(
+        new Error(this.sawFirstPayload ? "Qoder stream idle timeout" : "Qoder first payload timeout"),
+      );
+    }, timeoutMs);
   }
 
   /** Cancel every timer and combined-signal listener. */

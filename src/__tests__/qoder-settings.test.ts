@@ -8,6 +8,7 @@ import {
   readQoderSettings,
   resolveContextWindowOverride,
   resolveDebugEnabled,
+  resolveFirstPayloadTimeoutMs,
   resolveMaxOutputTokens,
   resolvePreferMaxContext,
   resolveReasoningReplay,
@@ -91,7 +92,9 @@ describe("resolvers", () => {
     expect(resolveContextWindowOverride()).toBeUndefined();
     expect(resolvePreferMaxContext()).toBe(false);
     expect(resolveReasoningReplay()).toBe("none");
-    expect(resolveStreamIdleTimeoutMs()).toBe(120000);
+    // qodercli: 120s for the first byte, 300s between chunks.
+    expect(resolveFirstPayloadTimeoutMs()).toBe(120000);
+    expect(resolveStreamIdleTimeoutMs()).toBe(300000);
     expect(resolveStreamDeltaIntervalMs()).toBe(50);
     expect(resolveDebugEnabled()).toBe(false);
   });
@@ -128,7 +131,7 @@ describe("resolvers", () => {
     expect(resolveMaxOutputTokens({ QODER_MAX_OUTPUT_TOKENS: "999999" })).toBe(65536);
     expect(resolveMaxOutputTokens({ QODER_MAX_OUTPUT_TOKENS: "nope" })).toBe(65536);
     expect(resolveContextWindowOverride({ QODER_CONTEXT_WINDOW: "-5" })).toBeUndefined();
-    expect(resolveStreamIdleTimeoutMs({ QODER_STREAM_IDLE_TIMEOUT_MS: "0" })).toBe(120000);
+    expect(resolveStreamIdleTimeoutMs({ QODER_STREAM_IDLE_TIMEOUT_MS: "0" })).toBe(300000);
     expect(resolveStreamDeltaIntervalMs({ QODER_STREAM_DELTA_INTERVAL_MS: "999999" })).toBe(50);
   });
 

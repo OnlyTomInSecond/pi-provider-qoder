@@ -52,6 +52,40 @@ describe("RequestAbortScope", () => {
     scope.dispose();
   });
 
+  it("uses the first-payload budget only until the first chunk", () => {
+    // qodercli: 120s for the first byte, then 300s between chunks.
+    const scope = new RequestAbortScope();
+    scope.startIdleWatch(300, 100);
+    vi.advanceTimersByTime(99);
+    expect(scope.signal.aborted).toBe(false);
+    scope.resetIdle();
+    // Past the first-payload budget: the reply is flowing, so it stays alive.
+    vi.advanceTimersByTime(200);
+    expect(scope.signal.aborted).toBe(false);
+    vi.advanceTimersByTime(100);
+    expect(scope.signal.aborted).toBe(true);
+    expect(() => scope.throwIfAborted()).toThrow("Qoder stream idle timeout");
+    scope.dispose();
+  });
+
+  it("reports a first-payload timeout when no chunk ever arrives", () => {
+    const scope = new RequestAbortScope();
+    scope.startIdleWatch(300, 100);
+    vi.advanceTimersByTime(100);
+    expect(scope.signal.aborted).toBe(true);
+    expect(() => scope.throwIfAborted()).toThrow("Qoder first payload timeout");
+    scope.dispose();
+  });
+
+  it("clamps the first-payload budget to the idle budget", () => {
+    const scope = new RequestAbortScope();
+    // A user-set idle timeout below 120s must also cap the first byte.
+    scope.startIdleWatch(50, 120_000);
+    vi.advanceTimersByTime(50);
+    expect(scope.signal.aborted).toBe(true);
+    scope.dispose();
+  });
+
   it("does not arm an idle deadline before startIdleWatch", () => {
     const scope = new RequestAbortScope();
     scope.resetIdle();

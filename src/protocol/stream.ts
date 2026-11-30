@@ -16,7 +16,11 @@ import { getCachedModelConfig } from "../catalog.js";
 import { buildAuthHeaders, getMachineId } from "../cosy.js";
 import type { QoderProvider } from "../credits.js";
 import { fetchQoderJson, readResponseText, withAbort } from "../http.js";
-import { resolveStreamDeltaIntervalMs, resolveStreamIdleTimeoutMs } from "../qoder-settings.js";
+import {
+  resolveFirstPayloadTimeoutMs,
+  resolveStreamDeltaIntervalMs,
+  resolveStreamIdleTimeoutMs,
+} from "../qoder-settings.js";
 import { getQoderChatURL, getQoderModeForProvider, getQoderQueueStatusURL, getQoderRegionConfig } from "../region.js";
 import { MAX_STREAM_BUFFER_LENGTH, yieldToEventLoop } from "../util.js";
 import { finishQoderRun } from "./business.js";
@@ -214,6 +218,8 @@ export function streamQoder(
       // Resolve the (optional) idle-timeout override once per request instead of
       // re-reading process.env on every streamed chunk.
       const idleTimeoutMs = resolveStreamIdleTimeoutMs(options?.env);
+      // A stalled body and a slow first byte use qodercli's two different budgets.
+      const firstPayloadTimeoutMs = resolveFirstPayloadTimeoutMs(options?.env);
 
       const encodeAndSign = async (): Promise<{ body: Buffer; headers: Record<string, string> }> => {
         const bodyBytes = Buffer.from(JSON.stringify(payload));
@@ -265,7 +271,7 @@ export function streamQoder(
         output.usage = zeroUsage();
         sawModelOutput = false;
 
-        abortScope.startIdleWatch(idleTimeoutMs);
+        abortScope.startIdleWatch(idleTimeoutMs, firstPayloadTimeoutMs);
 
         const fetchPromise = (options?.fetch ?? fetch)(chatURL, {
           method: "POST",

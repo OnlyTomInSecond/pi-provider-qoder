@@ -43,8 +43,19 @@ export interface QoderSettings {
   debug?: boolean;
 }
 
-/** Default stream idle timeout (also the `QODER_STREAM_IDLE_TIMEOUT_MS` fallback). */
-export const DEFAULT_STREAM_IDLE_TIMEOUT_MS = 120_000;
+/**
+ * First-payload deadline: how long to wait for the request's first streamed
+ * byte. qodercli's `firstPayloadTimeoutMs` default is 120s.
+ */
+export const DEFAULT_FIRST_PAYLOAD_TIMEOUT_MS = 120_000;
+
+/**
+ * Stream idle deadline: the largest gap allowed *between* chunks once the reply
+ * is flowing. qodercli allows 300s here (`bodyIdleTimeout`, reset on activity),
+ * which is deliberately 2.5x the first-payload budget: a reasoning model can
+ * think for minutes mid-reply while still being alive.
+ */
+export const DEFAULT_STREAM_IDLE_TIMEOUT_MS = 300_000;
 
 /** Upper bound for user-supplied timeouts, so a typo cannot hang a session. */
 const MAX_STREAM_TIMEOUT_MS = 3_600_000;
@@ -200,6 +211,11 @@ export function resolveStreamIdleTimeoutMs(env?: Readonly<Record<string, string 
   );
   if (Number.isFinite(fromEnv)) return fromEnv;
   return readQoderSettings().streamIdleTimeoutMs ?? DEFAULT_STREAM_IDLE_TIMEOUT_MS;
+}
+
+/** Resolve the first-payload deadline; the idle timeout is its upper bound. */
+export function resolveFirstPayloadTimeoutMs(env?: Readonly<Record<string, string | undefined>>): number {
+  return Math.min(DEFAULT_FIRST_PAYLOAD_TIMEOUT_MS, resolveStreamIdleTimeoutMs(env));
 }
 
 /** Delta coalescing interval: env > settings file > 50 ms (0 = no coalescing). */

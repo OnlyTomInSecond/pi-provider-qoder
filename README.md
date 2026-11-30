@@ -108,7 +108,7 @@ pi's `/settings` only edits pi's own settings; extensions expose theirs through 
 /qoder-settings context 400000      # or: default | max (largest advertised tier)
 /qoder-settings output 65536        # max_tokens; default = 32768
 /qoder-settings reasoning none      # none (default) | last | all
-/qoder-settings stream-idle 60000   # ms without a byte before a stall; default = 120000
+/qoder-settings stream-idle 60000   # max gap between chunks; default = 300000
 /qoder-settings stream-delta 100    # delta coalescing interval; default = 50
 /qoder-settings debug on            # verbose diagnostics; default = off
 /qoder-settings show
@@ -150,7 +150,7 @@ Every non-credential variable below can also be set persistently from `/qoder-se
 | --- | --- |
 | `QODER_API_KEY`, `QODER_PERSONAL_ACCESS_TOKEN`, `QODER_PAT` | Global PAT (first non-empty wins). |
 | `QODERCN_API_KEY`, `QODERCN_PERSONAL_ACCESS_TOKEN`, `QODERCN_PAT` | China PAT (first non-empty wins). |
-| `QODER_STREAM_IDLE_TIMEOUT_MS` | Stream idle timeout override (default `120000` ms). |
+| `QODER_STREAM_IDLE_TIMEOUT_MS` | Max gap between streamed chunks before the reply is treated as stalled (default `300000` ms; qodercli's `bodyIdleTimeout`). The first byte has its own 120s budget, capped by this value. |
 | `QODER_STREAM_DELTA_INTERVAL_MS` | Minimum gap between streamed text/thinking deltas (default `50` ms). Higher values cut UI CPU on long responses. |
 | `QODER_MAX_OUTPUT_TOKENS` | Per-request `max_tokens` (default `32768`, max `131072`). Raise it only when a task genuinely needs long generations; output is the priciest token class. |
 | `QODER_CONTEXT_WINDOW` | Force the context window pi uses for every Qoder model (capped to the largest tier the catalog advertises). |
