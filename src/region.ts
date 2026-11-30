@@ -95,8 +95,9 @@ export function getQoderQueueStatusURL(mode: QoderMode): string {
   return `${getQoderBaseUrl(mode)}algo/api/v2/service/ask/queue/status`;
 }
 
-export function getQoderRefreshURL(mode: QoderMode): string {
-  return `${getQoderRegionConfig(mode).centerUrl}/algo/api/v3/user/refresh_token`;
+/** qodercli's job-token refresh/exchange pair (no COSY signature, body-carried secrets). */
+export function getQoderJobRefreshURL(mode: QoderMode): string {
+  return `${getQoderRegionConfig(mode).openApiUrl}/api/v1/jobToken/refresh`;
 }
 
 export function getQoderDeviceLoginURL(codeChallenge: string, machineID: string, nonce: string): string {

@@ -4,7 +4,7 @@ import { getMachineId, QODER_USER_AGENT } from "../cosy.js";
 import { debugLog } from "../debug.js";
 import { fetchQoderJson, type QoderRequestOptions } from "../http.js";
 import { LruMap } from "../lru.js";
-import { getQoderRefreshURL, getQoderRegionConfig, type QoderMode } from "../region.js";
+import { getQoderJobRefreshURL, getQoderRegionConfig, type QoderMode } from "../region.js";
 import { DEFAULT_TOKEN_TTL_MS, resolveTokenExpiry, TOKEN_EXPIRY_SAFETY_MS } from "./expiry.js";
 import { interactiveLogin } from "./login.js";
 import { credentialsFromPat, fetchUserInfo } from "./pat.js";
@@ -229,22 +229,23 @@ export async function refreshQoderTokenForMode(
     const machineID = stored.machineID || previous.machineID || getMachineId();
     if (!stored.refreshToken)
       throw new Error(`Missing Qoder refresh token; run /login ${getQoderRegionConfig(mode).providerID}`);
+    // qodercli refreshes a job token at its own OpenAPI endpoint, carrying the
+    // secrets in the body (no bearer) plus the machine binding it exchanged with.
     const data = await fetchQoderJson<{
       token?: string;
       refresh_token?: string;
       expires_at?: string;
       expires_in?: number;
     }>(
-      getQoderRefreshURL(mode),
+      getQoderJobRefreshURL(mode),
       {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${credentials.access}`,
           Accept: "application/json",
           "User-Agent": QODER_USER_AGENT,
         },
-        body: JSON.stringify({ refreshToken: stored.refreshToken }),
+        body: JSON.stringify({ refresh_token: stored.refreshToken, machine_id: machineID }),
       },
       { signal },
     );
