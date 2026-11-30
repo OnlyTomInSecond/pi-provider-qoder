@@ -46,15 +46,22 @@ function isQuotaSentinel(dataStr: string): boolean {
  * sentinel arrives both bare and wrapped in an envelope, and both end the
  * reply. Throws on a non-200 envelope status or an error payload; a malformed
  * line surfaces as `SyntaxError` for the caller to translate.
+ *
+ * `event` is the SSE event name of this frame. qodercli does not treat a
+ * non-200 envelope as an error when the frame is the stream's `finish` event or
+ * when its body is the `[DONE]` sentinel — the reply already completed.
  */
-export function decodeQoderSseData(dataStr: string): QoderSsePayload {
+export function decodeQoderSseData(dataStr: string, event?: string): QoderSsePayload {
   if (dataStr === "[DONE]") return { type: "done" };
   // Notifications carry no chat content; qodercli consumes them out of band and
   // keeps streaming, so they are not surfaced as model output.
   if (dataStr.startsWith(NOTIFICATION_PREFIX) || isQuotaSentinel(dataStr)) return { type: "empty" };
 
   const envelope = JSON.parse(dataStr) as { statusCodeValue?: number; body?: string };
-  if (envelope.statusCodeValue && envelope.statusCodeValue !== 200) {
+  const innerStr = envelope.body;
+  // A completed reply: the gateway still tags the frame with its own status.
+  if (innerStr === "[DONE]") return { type: "done" };
+  if (envelope.statusCodeValue && envelope.statusCodeValue !== 200 && event !== "finish") {
     // Qoder's scheduler rejects a busy model with a nested 10605 envelope; the
     // stream recovers from those by retrying after the advertised delay.
     const busy = parseModelBusyRejection(envelope.body);
@@ -64,8 +71,6 @@ export function decodeQoderSseData(dataStr: string): QoderSsePayload {
     throw new Error(`Upstream status ${envelope.statusCodeValue}: ${envelope.body}`);
   }
 
-  const innerStr = envelope.body;
-  if (innerStr === "[DONE]") return { type: "done" };
   if (!innerStr) return { type: "empty" };
   if (innerStr.startsWith(NOTIFICATION_PREFIX) || isQuotaSentinel(innerStr)) return { type: "empty" };
 

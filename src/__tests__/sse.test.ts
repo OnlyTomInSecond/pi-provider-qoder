@@ -28,3 +28,24 @@ describe("decodeQoderSseData", () => {
     expect(payload.value.choices?.[0]?.delta?.content).toBe("OK");
   });
 });
+
+describe("non-200 envelopes", () => {
+  const envelope = (status: number, body: string) =>
+    JSON.stringify({ body, statusCode: "ERR", statusCodeValue: status });
+
+  it("still fails a mid-stream error envelope", () => {
+    expect(() => decodeQoderSseData(envelope(500, "boom"))).toThrow(/Upstream status 500/);
+  });
+
+  it("does not fail the closing 'finish' frame", () => {
+    expect(decodeQoderSseData(envelope(500, "{}"), "finish")).toEqual({
+      type: "payload",
+      value: {},
+    });
+  });
+
+  it("treats a [DONE] body as completion before checking the status", () => {
+    // qodercli checks the sentinel first; the gateway tags it with its own status.
+    expect(decodeQoderSseData(envelope(500, "[DONE]"))).toEqual({ type: "done" });
+  });
+});

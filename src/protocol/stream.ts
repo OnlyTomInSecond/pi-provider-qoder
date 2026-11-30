@@ -382,6 +382,7 @@ export function streamQoder(
         // already been streamed by then, so the agent looked stuck with no error.
         let sawDone = false;
         let linesSinceYield = 0;
+        let eventName: string | undefined;
 
         while (!sawDone) {
           const { done, value } = await withAbort(reader.read(), abortScope.signal);
@@ -407,6 +408,13 @@ export function streamQoder(
           for (const rawLine of lines) {
             const line = rawLine.trim();
 
+            // An SSE event name applies to the `data:` line that follows it, and
+            // the gateway uses `event: finish` for the closing frame.
+            if (line.startsWith("event:")) {
+              eventName = line.substring(6).trim();
+              continue;
+            }
+
             // Yield every N lines to keep the event loop responsive. The flush
             // inside is throttled by DELTA_FLUSH_INTERVAL_MS, so a fast stream
             // coalesces deltas instead of re-rendering once per SSE line.
@@ -420,7 +428,8 @@ export function streamQoder(
             if (!line.startsWith("data:")) continue;
 
             try {
-              const decoded = decodeQoderSseData(line.substring(5).trim());
+              const decoded = decodeQoderSseData(line.substring(5).trim(), eventName);
+              eventName = undefined;
               if (decoded.type === "done") {
                 sawDone = true;
                 break;

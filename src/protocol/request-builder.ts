@@ -212,6 +212,9 @@ export function buildQoderChatRequest(input: QoderChatRequestInput): QoderChatRe
     ? getSystemMessageText(currentSystem)
     : contentToText(flatContext.systemPrompt ?? "");
 
+  // qodercli's `bld()`: the LAST user message, its text parts joined with no
+  // separator (images excluded). Feeds chat_context.text /
+  // extra.originalContent and the run name.
   let lastUserText = "";
   for (let i = normalizedMessages.length - 1; i >= 0; i--) {
     if (normalizedMessages[i].role === "user") {
@@ -267,10 +270,10 @@ export function buildQoderChatRequest(input: QoderChatRequestInput): QoderChatRe
     chat_prompt: "",
     image_urls: null,
     aliyun_user_type: "",
-    // Qoder's server ignores the top-level `system` field (verified: the model
-    // never sees it). Inject the system prompt as a leading role:system message
-    // instead, which the server does honor.
-    system: "",
+    // qodercli's `resolveSystem()`: the transcript's leading system messages,
+    // folded into one string. The gateway additionally honors the leading
+    // role:system message below, which is what the model actually reads.
+    system: systemText,
     messages: systemText ? [{ role: "system", content: systemText }, ...normalizedMessages] : normalizedMessages,
     tools: toolsRaw || [],
     parameters,
