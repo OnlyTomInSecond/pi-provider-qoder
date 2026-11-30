@@ -40,6 +40,13 @@ export interface QoderRunBusiness {
   name: string;
   begin_at: number;
   stage: "init" | "start" | "processing";
+  /**
+   * Upstream model key the run was started with (`dfmodel`, `auto`, ...).
+   * qodercli attaches it to the run's business identity (and repeats it in the
+   * BUSINESS_FINISH event), so the ledger can attribute the run to a model
+   * instead of falling back to the catalog default.
+   */
+  model_key: string;
 }
 
 interface QoderRunState {
@@ -93,7 +100,7 @@ function runDisplayName(text: string): string {
   return trimmed.length > 10 ? trimmed.slice(0, 10) : trimmed;
 }
 
-function createBusiness(product: string, name: string): QoderRunBusiness {
+function createBusiness(product: string, name: string, modelKey: string): QoderRunBusiness {
   return {
     product,
     // business.version carries the client version (qodercli pins its own);
@@ -104,6 +111,7 @@ function createBusiness(product: string, name: string): QoderRunBusiness {
     name: runDisplayName(name),
     begin_at: Date.now(),
     stage: "init",
+    model_key: modelKey,
   };
 }
 
@@ -145,7 +153,7 @@ export function getQoderRunIdentity(input: QoderRunRequest): QoderRunIdentity {
   if (!state) {
     state = {
       requestSetId: crypto.randomUUID(),
-      business: createBusiness(input.product, input.lastUserText),
+      business: createBusiness(input.product, input.lastUserText, input.model),
     };
     runStates.set(key, state);
   }

@@ -132,6 +132,15 @@ describe("getQoderRunIdentity", () => {
     expect(identity.business.name).toBe("This is a ");
   });
 
+  it("stamps the run's business identity with the upstream model key like qodercli", () => {
+    const first = request([user("do it")]);
+    expect(first.business.model_key).toBe("lite");
+
+    // Stable for every request of the same run, like the rest of `business`.
+    const second = request([user("do it"), assistantWithTools(["call-1"]), toolResult("call-1")]);
+    expect(second.business.model_key).toBe(first.business.model_key);
+  });
+
   it("keeps separate sessions independent", () => {
     const otherSession = getQoderRunIdentity({
       mode: "global",
