@@ -115,6 +115,8 @@ function buildParameters(
     context_length: model.contextWindow,
   };
   if (options?.temperature !== undefined) parameters.temperature = options.temperature;
+  // Only when the host asks for it: pi's `none` maps to qodercli's tool_choice.
+  if (options?.toolChoice) parameters.tool_choice = options.toolChoice;
 
   const requestedLevel = options?.reasoning;
 

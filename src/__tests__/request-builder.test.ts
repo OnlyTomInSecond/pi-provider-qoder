@@ -213,3 +213,10 @@ describe("qodercli parameter parity", () => {
     expect(build().body.parameters).not.toHaveProperty("preserve_thinking");
   });
 });
+
+describe("tool_choice parity", () => {
+  it("forwards the host's tool choice only when it is set", () => {
+    expect(build({ toolChoice: "none" }).body.parameters).toMatchObject({ tool_choice: "none" });
+    expect(build().body.parameters).not.toHaveProperty("tool_choice");
+  });
+});

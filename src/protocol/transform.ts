@@ -55,6 +55,11 @@ interface QoderMessage {
    * into empty "reasoning-only" turns (#8838-class failures).
    */
   reasoning_content?: string;
+  /**
+   * Opaque upstream signature that must be echoed back with replayed reasoning
+   * (pi stores it as `thinkingSignature`); qodercli forwards it unchanged.
+   */
+  reasoning_content_signature?: string;
 }
 
 export function contentToText(content: unknown, separator = ""): string {
@@ -204,6 +209,7 @@ export function transformMessagesForQoder(
       const am = msg as AssistantMessage;
       let content = "";
       let reasoningContent = "";
+      let reasoningSignature = "";
       const toolCalls: QoderToolCall[] = [];
 
       if (Array.isArray(am.content)) {
@@ -217,7 +223,9 @@ export function transformMessagesForQoder(
             // make upstream reasoning models degenerate into empty
             // "reasoning-only" turns on later calls. Stored text may also
             // contain leaked DSML markup, which must not be replayed.
-            reasoningContent += stripDsmlResidue((block as ThinkingContent).thinking);
+            const thinking = block as ThinkingContent;
+            reasoningContent += stripDsmlResidue(thinking.thinking);
+            reasoningSignature ||= thinking.thinkingSignature ?? "";
           } else if (block.type === "toolCall") {
             const tc = block as ToolCall;
             toolCalls.push({
@@ -250,6 +258,8 @@ export function transformMessagesForQoder(
       const keepReasoning = replayReasoning === "all" || (replayReasoning === "last" && i === lastAssistantIndex);
       if (reasoningContent && keepReasoning) {
         mapped.reasoning_content = reasoningContent;
+        // The signature only means something together with its reasoning.
+        if (reasoningSignature) mapped.reasoning_content_signature = reasoningSignature;
       }
       if (toolCalls.length > 0) {
         mapped.tool_calls = toolCalls;

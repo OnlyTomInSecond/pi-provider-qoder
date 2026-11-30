@@ -730,3 +730,41 @@ describe("qodercli wire parity", () => {
     expect(user.contents).toContainEqual({ type: "image_url", image_url: { url: "data:image/png;base64,AAAA" } });
   });
 });
+
+describe("reasoning signature replay", () => {
+  const turn = (thinking: object) =>
+    transformMessagesForQoder(
+      [
+        { role: "user", content: "go", timestamp: 0 },
+        { role: "assistant", content: [thinking, { type: "text", text: "done" }], timestamp: 0 },
+        { role: "user", content: "next", timestamp: 0 },
+      ] as never,
+      "all",
+    );
+
+  it("echoes the upstream signature together with replayed reasoning", () => {
+    const messages = turn({ type: "thinking", thinking: "plan", thinkingSignature: "sig-1" });
+    expect(messages[1]).toMatchObject({ reasoning_content: "plan", reasoning_content_signature: "sig-1" });
+  });
+
+  it("never sends a signature without its reasoning", () => {
+    const messages = turn({ type: "thinking", thinking: "", thinkingSignature: "sig-1" });
+    expect(messages[1]).not.toHaveProperty("reasoning_content_signature");
+  });
+
+  it("drops the signature when replay is off", () => {
+    const messages = transformMessagesForQoder(
+      [
+        { role: "user", content: "go", timestamp: 0 },
+        {
+          role: "assistant",
+          content: [{ type: "thinking", thinking: "plan", thinkingSignature: "sig-1" }],
+          timestamp: 0,
+        },
+        { role: "user", content: "next", timestamp: 0 },
+      ] as never,
+      "none",
+    );
+    expect(messages[1]).not.toHaveProperty("reasoning_content_signature");
+  });
+});
