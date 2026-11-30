@@ -203,8 +203,13 @@ describe("flat Context fallback", () => {
 });
 
 describe("qodercli parameter parity", () => {
-  it("reports the prompt tier and preserves thinking like qodercli", () => {
+  it("reports the prompt tier like qodercli", () => {
     const { body } = build();
-    expect(body.parameters).toMatchObject({ context_length: lite.contextWindow, preserve_thinking: true });
+    expect(body.parameters).toMatchObject({ context_length: lite.contextWindow });
+  });
+
+  it("never sends preserve_thinking: the gateway rejects it for chat models", () => {
+    // Live 400: {"code":"invalid_parameter_error","message":"preserve_thinking is not supported"}
+    expect(build().body.parameters).not.toHaveProperty("preserve_thinking");
   });
 });
