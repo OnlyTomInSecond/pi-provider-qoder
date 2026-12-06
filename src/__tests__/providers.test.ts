@@ -33,7 +33,7 @@ function liteModel(provider: "qoder" | "qoder-cn") {
     input: ["text"] as const,
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
     contextWindow: 200000,
-    maxTokens: 32768,
+    maxTokens: 32_000,
   };
 }
 

@@ -410,7 +410,7 @@ describe("Qoder model cache", () => {
 
     const model = getCachedModels("global")[0];
     expect(model.contextWindow).toBe(200000);
-    expect(model.maxTokens).toBe(32768);
+    expect(model.maxTokens).toBe(32_000);
   });
 
   it("exposes the catalog price_factor as model metadata", async () => {

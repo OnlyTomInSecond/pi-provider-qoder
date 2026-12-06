@@ -64,6 +64,16 @@ const MAX_STREAM_DELTA_MS = 60_000;
 /** Upstream maximum output length (Aliyun Model Studio documents 131072). */
 export const MAX_OUTPUT_TOKENS_LIMIT = 131072;
 
+/**
+ * qodercli-compatible default per-request output cap.
+ *
+ * The CLI's own feature gate (`model_max_output_tokens`) defaults to 32_000
+ * (`defaultTokens: 32e3`), and a live 1.1.106 request carries
+ * `"max_tokens": 32000`; a larger cap only lets a runaway reasoning chain cost
+ * more Credits.
+ */
+export const DEFAULT_MAX_OUTPUT_TOKENS = 32_000;
+
 const SETTINGS_FILE = "qoder-settings.json";
 const REASONING_REPLAY_VALUES: readonly ReasoningReplay[] = ["none", "last", "all"];
 
@@ -184,7 +194,7 @@ export function resolveMaxOutputTokens(env?: Readonly<Record<string, string | un
     (value) => Number.isFinite(value) && value > 0 && value <= MAX_OUTPUT_TOKENS_LIMIT,
   );
   if (Number.isFinite(fromEnv)) return fromEnv;
-  return readQoderSettings().maxOutputTokens ?? 32768;
+  return readQoderSettings().maxOutputTokens ?? DEFAULT_MAX_OUTPUT_TOKENS;
 }
 
 /** Reasoning replay: env > settings file > `none` (cost-saving default). */

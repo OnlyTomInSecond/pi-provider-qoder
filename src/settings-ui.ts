@@ -21,7 +21,7 @@ import {
  * compaction, and the request builder reads the same settings per request.
  */
 
-const DEFAULT_OUTPUT_TOKENS = 32768;
+const DEFAULT_OUTPUT_TOKENS = 32_000;
 const CONTEXT_PRESETS = [200_000, 400_000, 1_000_000] as const;
 const OUTPUT_PRESETS = [DEFAULT_OUTPUT_TOKENS, 65_536, MAX_OUTPUT_TOKENS_LIMIT] as const;
 const STREAM_IDLE_PRESETS = [DEFAULT_STREAM_IDLE_TIMEOUT_MS, 60_000, 300_000] as const;
@@ -214,7 +214,7 @@ export function registerQoderSettingsUi(pi: ExtensionAPI, apply: () => void): vo
     const choice = await ctx.ui.select("Max output tokens", labels);
     if (!choice) return;
     if (choice === "Custom…") {
-      const raw = await ctx.ui.input(`Max output tokens (1..${MAX_OUTPUT_TOKENS_LIMIT}):`, "32768");
+      const raw = await ctx.ui.input(`Max output tokens (1..${MAX_OUTPUT_TOKENS_LIMIT}):`, "32000");
       if (raw === undefined) return;
       const tokens = positiveInteger(raw);
       if (tokens === undefined || tokens > MAX_OUTPUT_TOKENS_LIMIT) {
