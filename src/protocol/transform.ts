@@ -60,6 +60,17 @@ interface QoderMessage {
    * (pi stores it as `thinkingSignature`); qodercli forwards it unchanged.
    */
   reasoning_content_signature?: string;
+  /**
+   * qodercli's structured reasoning channel, used for redacted reasoning whose
+   * encrypted payload has to be replayed verbatim.
+   */
+  reasoning_item?: {
+    type: string;
+    /** Plain reasoning text qodercli repeats alongside `reasoning_content`. */
+    summary?: Array<{ type: string; text: string }>;
+    /** Opaque payload for redacted reasoning. */
+    encrypted_content?: string;
+  };
 }
 
 export function contentToText(content: unknown, separator = ""): string {
@@ -181,35 +192,40 @@ export function transformMessagesForQoder(
 
     if (msg.role === "user") {
       let content: QoderContent = "";
+      let parts: Array<QoderTextPart | QoderImagePart> | undefined;
       if (typeof msg.content === "string") {
         content = msg.content;
       } else if (Array.isArray(msg.content)) {
-        const hasImage = msg.content.some((c) => c.type === "image");
-        if (hasImage) {
-          content = msg.content
-            .map((c): QoderTextPart | QoderImagePart | null => {
-              if (c.type === "text") {
-                return { type: "text", text: (c as TextContent).text };
-              }
-              if (c.type === "image") {
-                return toImagePart(c as ImageContent);
-              }
-              return null;
-            })
-            .filter((p): p is QoderTextPart | QoderImagePart => p !== null);
-        } else {
-          content = getContentText(msg);
-        }
+        // qodercli always sends a parts array for array-shaped content (its
+        // `_5s()` maps over the parts and never collapses them to a string), and
+        // only a parts array can carry the prompt-cache marker on its last
+        // text/image part. Collapsing to a string would diverge from the client
+        // and cost the prompt cache on every plain text turn.
+        parts = msg.content
+          .map((c): QoderTextPart | QoderImagePart | null => {
+            if (c.type === "text") {
+              return { type: "text", text: (c as TextContent).text };
+            }
+            if (c.type === "image") {
+              return toImagePart(c as ImageContent);
+            }
+            return null;
+          })
+          .filter((p): p is QoderTextPart | QoderImagePart => p !== null);
+        content = parts;
       }
-      normalizedMessages.push({
-        role: "user",
-        content,
-      });
+      // qodercli repeats an image-bearing parts array under `contents` as well as
+      // `content` (see its `_5s()`); the gateway accepts either shape, and a
+      // vision turn is sent in both by the official client. Plain text messages
+      // stay a bare string so the body is unchanged for the common case.
+      normalizedMessages.push(parts ? { role: "user", content: parts, contents: parts } : { role: "user", content });
     } else if (msg.role === "assistant") {
       const am = msg as AssistantMessage;
       let content = "";
       let reasoningContent = "";
       let reasoningSignature = "";
+      // Redacted thinking keeps its opaque payload in the signature with no text.
+      let redactedReasoning = "";
       const toolCalls: QoderToolCall[] = [];
 
       if (Array.isArray(am.content)) {
@@ -224,8 +240,15 @@ export function transformMessagesForQoder(
             // "reasoning-only" turns on later calls. Stored text may also
             // contain leaked DSML markup, which must not be replayed.
             const thinking = block as ThinkingContent;
-            reasoningContent += stripDsmlResidue(thinking.thinking);
-            reasoningSignature ||= thinking.thinkingSignature ?? "";
+            if (thinking.redacted) {
+              // pi's contract for redacted reasoning: no text, opaque payload in
+              // the signature. Replay it as qodercli's reasoning_item instead of
+              // pretending it was visible thinking.
+              redactedReasoning ||= thinking.thinkingSignature ?? "";
+            } else {
+              reasoningContent += stripDsmlResidue(thinking.thinking);
+              reasoningSignature ||= thinking.thinkingSignature ?? "";
+            }
           } else if (block.type === "toolCall") {
             const tc = block as ToolCall;
             toolCalls.push({
@@ -250,7 +273,8 @@ export function transformMessagesForQoder(
       // reasoning history.
       const mapped: QoderMessage = {
         role: "assistant",
-        content: content || (toolCalls.length > 0 || reasoningContent ? " " : null),
+        content:
+          content || (toolCalls.length > 0 || reasoningContent || redactedReasoning || reasoningSignature ? " " : null),
       };
       // Reasoning is replayed only when the policy allows it. `reasoningContent`
       // is still computed above so the placeholder decision does not change
@@ -258,8 +282,23 @@ export function transformMessagesForQoder(
       const keepReasoning = replayReasoning === "all" || (replayReasoning === "last" && i === lastAssistantIndex);
       if (reasoningContent && keepReasoning) {
         mapped.reasoning_content = reasoningContent;
+        // qodercli sends the same text twice: flat `reasoning_content` plus the
+        // structured `reasoning_item.summary` (a captured 1.1.106 tool round has
+        // both). Upstreams that read only the structured channel therefore still
+        // see the reasoning they are continuing.
+        mapped.reasoning_item = {
+          type: "reasoning",
+          summary: [{ type: "summary_text", text: reasoningContent }],
+        };
         // The signature only means something together with its reasoning.
         if (reasoningSignature) mapped.reasoning_content_signature = reasoningSignature;
+      }
+      // Redacted reasoning has no readable text but still must be replayed: the
+      // opaque payload is all the upstream has to recognise the turn, so it goes
+      // back as qodercli's `reasoning_item.encrypted_content` independent of the
+      // text-replay policy (there is no readable text to save credits on).
+      if (redactedReasoning && keepReasoning) {
+        mapped.reasoning_item = { type: "reasoning", encrypted_content: redactedReasoning };
       }
       if (toolCalls.length > 0) {
         mapped.tool_calls = toolCalls;

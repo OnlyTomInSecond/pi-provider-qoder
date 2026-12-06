@@ -61,9 +61,33 @@ export function getQoderBaseUrl(mode: QoderMode): string {
   return getQoderRegionConfig(mode).baseUrl;
 }
 
-/** Map a pi provider id back to its region mode (inverse of `providerID`). */
+/**
+ * Map a pi provider id back to its region mode (inverse of `providerID`).
+ *
+ * Both official builds register their two regions under the same names, and the
+ * CN build keeps `qoder` for its global region — so a provider id only names the
+ * `"cn"` region when it is exactly `qoder-cn`. A model whose `baseUrl` points at
+ * the CN gateway is still routed to the CN endpoints by the caller
+ * (`getQoderChatURL` takes it as an override); identity, catalog and quota keep
+ * following the provider id.
+ */
 export function getQoderModeForProvider(providerID: string): QoderMode {
   return providerID === QODER_REGIONS.cn.providerID ? "cn" : "global";
+}
+
+/**
+ * qodercli's `session_type` default: the CN build reports `qoderclicn`, the
+ * global one `qodercli` (both overridable there through `QODER_SESSION_TYPE`,
+ * which this plugin exposes as `QODER_SESSION_TYPE`/`QODERCN_SESSION_TYPE`).
+ *
+ * The CN literal comes from the CN bundle's own `To`/`Air` constants
+ * (`To=kS=!0; Air=To?"qoderclicn":"qodercli"`); `business.product` stays `cli`
+ * in both builds — the CN build's `qoder_cli_cn` is its telemetry namespace.
+ */
+export function getQoderSessionType(mode: QoderMode, env: NodeJS.ProcessEnv = process.env): string {
+  const override = (mode === "cn" ? env.QODERCN_SESSION_TYPE : env.QODER_SESSION_TYPE)?.trim();
+  if (override) return override;
+  return mode === "cn" ? "qoderclicn" : "qodercli";
 }
 
 export function getQoderModelListURL(mode: QoderMode): string {

@@ -559,6 +559,115 @@ describe("streamQoder", () => {
     expect(events.map((event) => event.type)).toContain("thinking_delta");
   });
 
+  it("keeps the reasoning signature on the thinking block", async () => {
+    // qodercli streams the opaque signature separately from the reasoning text
+    // and replays it verbatim (reasoning_content_signature); pi carries it on
+    // the thinking block, so losing it here breaks multi-round reasoning.
+    const sse =
+      sseEnvelope(chunk({ reasoning_content: "plan" })) +
+      sseEnvelope(chunk({ signature: "sig-abc" })) +
+      sseEnvelope(chunk({ content: "done" })) +
+      sseEnvelope(finishChunk("stop")) +
+      DONE_SSE;
+    globalThis.fetch = mockFetch(sse);
+
+    const events = await consume(streamQoder(makeModel(), makeContext(), { apiKey: "fake", reasoning: "high" }));
+    const done = events.find((event) => event.type === "done") as { message: AssistantMessage };
+
+    expect(done.message.content).toEqual([
+      { type: "thinking", thinking: "plan", thinkingSignature: "sig-abc" },
+      { type: "text", text: "done" },
+    ]);
+  });
+
+  it("marks reasoning_item.encrypted_content as redacted thinking", async () => {
+    const sse =
+      sseEnvelope(chunk({ reasoning_item: { type: "reasoning", encrypted_content: "enc-blob" } })) +
+      sseEnvelope(chunk({ content: "done" })) +
+      sseEnvelope(finishChunk("stop")) +
+      DONE_SSE;
+    globalThis.fetch = mockFetch(sse);
+
+    const events = await consume(streamQoder(makeModel(), makeContext(), { apiKey: "fake", reasoning: "high" }));
+    const done = events.find((event) => event.type === "done") as { message: AssistantMessage };
+
+    expect(done.message.content).toEqual([
+      { type: "thinking", thinking: "", thinkingSignature: "enc-blob", redacted: true },
+      { type: "text", text: "done" },
+    ]);
+  });
+
+  it("falls back to reasoning_item.summary text when reasoning_content is empty", async () => {
+    const sse =
+      sseEnvelope(
+        chunk({ reasoning_item: { type: "reasoning", summary: [{ type: "summary_text", text: "short thought" }] } }),
+      ) +
+      sseEnvelope(chunk({ content: "done" })) +
+      sseEnvelope(finishChunk("stop")) +
+      DONE_SSE;
+    globalThis.fetch = mockFetch(sse);
+
+    const events = await consume(streamQoder(makeModel(), makeContext(), { apiKey: "fake", reasoning: "high" }));
+    const done = events.find((event) => event.type === "done") as { message: AssistantMessage };
+
+    expect(done.message.content).toEqual([
+      { type: "thinking", thinking: "short thought" },
+      { type: "text", text: "done" },
+    ]);
+  });
+
+  it("accepts a legacy function_call delta as a tool call", async () => {
+    // qodercli normalizes the pre-tool_calls shape into {index:0, function} and
+    // keeps streaming; dropping it would lose the call entirely.
+    const sse =
+      sseEnvelope(chunk({ function_call: { name: "bash", arguments: '{"command":"ls"}' } })) +
+      sseEnvelope(finishChunk("tool_calls")) +
+      DONE_SSE;
+    globalThis.fetch = mockFetch(sse);
+
+    const events = await consume(streamQoder(makeModel(), makeContext(), { apiKey: "fake" }));
+    const done = events.find((event) => event.type === "done") as { message: AssistantMessage };
+
+    expect(done.message.stopReason).toBe("toolUse");
+    expect(done.message.content.find((c) => c.type === "toolCall")).toMatchObject({
+      type: "toolCall",
+      name: "bash",
+      arguments: { command: "ls" },
+    });
+  });
+
+  it("keys a tool call announced by call_id only", async () => {
+    // qodercli's wire allows either id or call_id to identify a call.
+    const sse =
+      sseEnvelope(
+        chunk({ tool_calls: [{ index: 0, call_id: "cc_1", function: { name: "bash", arguments: '{"command":' } }] }),
+      ) +
+      sseEnvelope(chunk({ tool_calls: [{ index: 0, function: { arguments: '"ls"}' } }] })) +
+      sseEnvelope(finishChunk("tool_calls")) +
+      DONE_SSE;
+    globalThis.fetch = mockFetch(sse);
+
+    const events = await consume(streamQoder(makeModel(), makeContext(), { apiKey: "fake" }));
+    const done = events.find((event) => event.type === "done") as { message: AssistantMessage };
+
+    const call = done.message.content.find((c) => c.type === "toolCall");
+    expect(call).toMatchObject({ id: "cc_1", name: "bash", arguments: { command: "ls" } });
+  });
+
+  it("skips a firstTokenDuration frame before the reply", async () => {
+    const sse =
+      sseEnvelope({ firstTokenDuration: 42 }) +
+      sseEnvelope(chunk({ content: "OK" })) +
+      sseEnvelope(finishChunk("stop")) +
+      DONE_SSE;
+    globalThis.fetch = mockFetch(sse);
+
+    const events = await consume(streamQoder(makeModel(), makeContext(), { apiKey: "fake" }));
+    const done = events.find((event) => event.type === "done") as { message: AssistantMessage };
+
+    expect(done.message.content).toEqual([{ type: "text", text: "OK" }]);
+  });
+
   it("keeps summary reasoning and leaked DSML calls out of visible text", async () => {
     const thought = "And checkSignalValByByte in the new code... let me look at what it actually is.";
     const answer = "好，这是 CS 路由，涉及信号值的验证，流程更复杂。";

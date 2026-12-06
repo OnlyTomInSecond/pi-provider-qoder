@@ -47,6 +47,18 @@ const QoderMachineOS =
       : "x86_64_linux";
 const QoderMachineTypeMagic = "5";
 
+/**
+ * qodercli's business attribution headers (`ou()`): product, type and scene.
+ *
+ * A captured 1.1.106 chat request carries `cosy-business-product: cli`,
+ * `cosy-business-type: agent` and `cosy-scene: assistant`; both official
+ * bundles default `business_product` to `cli` (the CN build's
+ * `qoder_cli_cn` constant is its telemetry namespace, not this field).
+ */
+const QODER_BUSINESS_PRODUCT = "cli";
+const QODER_BUSINESS_TYPE = "agent";
+const QODER_SCENE = "assistant";
+
 interface UserInfo {
   uid: string;
   security_oauth_token: string;
@@ -217,6 +229,10 @@ export function buildAuthHeaders(
     "Cosy-Bodylength": bodyLen,
     "Cosy-Sigpath": sigPath,
     "Cosy-Data-Policy": QoderDataPolicy,
+    // Business attribution: the same three fields qodercli's signer emits.
+    "Cosy-Business-Product": QODER_BUSINESS_PRODUCT,
+    "Cosy-Business-Type": QODER_BUSINESS_TYPE,
+    "Cosy-Scene": QODER_SCENE,
     "Cosy-Organization-Id": "",
     "Cosy-Organization-Tags": "",
     "Login-Version": QoderLoginVersion,

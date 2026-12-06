@@ -44,7 +44,14 @@ export function parseFinishedArguments(value: string): FinishedToolCallArguments
 
 export type ToolCallDelta = {
   index?: number;
+  /**
+   * The tool call's id. qodercli distinguishes `id` (the wire id) from
+   * `call_id` (the upstream provider's own id, replayed back on a tool result as
+   * `tool_call_call_id`); both identify the same call, so either one keys it.
+   */
   id?: string;
+  call_id?: string;
+  type?: string;
   function?: {
     name?: string;
     arguments?: string;
@@ -86,7 +93,12 @@ export class ToolCallAccumulator {
 
   processNativeDelta(delta: ToolCallDelta): void {
     const index = typeof delta.index === "number" ? delta.index : undefined;
-    const id = typeof delta.id === "string" ? delta.id : "";
+    // qodercli treats the wire `id` and the upstream `call_id` as two names for
+    // one call: a delta may announce either, and the pair continues the same
+    // block. `id` wins when both are present because it is the one the tool
+    // result refers back to.
+    const id =
+      (typeof delta.id === "string" ? delta.id : "") || (typeof delta.call_id === "string" ? delta.call_id : "");
     const name = typeof delta.function?.name === "string" ? delta.function.name : "";
     const argumentsDelta = argumentsText(delta.function?.arguments);
 

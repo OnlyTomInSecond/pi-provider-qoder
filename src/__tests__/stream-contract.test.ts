@@ -109,6 +109,27 @@ describe("pi request contract", () => {
     expect(events[0]).toMatchObject({ choices: [{ delta: { content: "OK" } }] });
   });
 
+  it("sends the attribution headers a live qodercli request carries", async () => {
+    // Captured 1.1.106 chat request: cosy-business-product/type/scene, the
+    // model key + catalog source of the infer signer, and the global region pin.
+    let headers: Headers | undefined;
+    await run({
+      fetch: vi.fn(async (url: unknown, init?: RequestInit) => {
+        // The run's closing event is a second POST; only the chat call is asserted.
+        if (!isBusinessFinishCall(url)) headers = new Headers(init?.headers);
+        return new Response(success);
+      }),
+    });
+    expect(headers?.get("cosy-business-product")).toBe("cli");
+    expect(headers?.get("cosy-business-type")).toBe("agent");
+    expect(headers?.get("cosy-scene")).toBe("assistant");
+    expect(headers?.get("x-model-source")).toBe("system");
+    expect(headers?.get("x-model-key")).toBeTruthy();
+    expect(headers?.get("x-qoder-region")).toBe("2");
+    expect(headers?.get("x-requestset-id")).toBeTruthy();
+    expect(headers?.get("x-session-id")).toBeTruthy();
+  });
+
   it("keeps Qoder's request identity independent of pi 1.4 client identity", async () => {
     let headers: Headers | undefined;
     const result = await run({

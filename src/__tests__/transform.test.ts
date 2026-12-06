@@ -123,7 +123,9 @@ describe("transformMessagesForQoder", () => {
     expect(result).toHaveLength(0);
   });
 
-  it("handles user message with array content (text only)", () => {
+  it("keeps array content as parts, like qodercli's _5s()", () => {
+    // Collapsing to a string would drop the prompt-cache marker, which can only
+    // ride on a part, and diverges from the parts array the official client sends.
     const msgs = [
       {
         role: "user",
@@ -134,7 +136,11 @@ describe("transformMessagesForQoder", () => {
       },
     ] as unknown as Message[];
     const result = transformMessagesForQoder(msgs);
-    expect(result[0].content).toBe("part1part2");
+    expect(result[0].content).toEqual([
+      { type: "text", text: "part1" },
+      { type: "text", text: "part2" },
+    ]);
+    expect(result[0].contents).toEqual(result[0].content);
   });
 
   it("handles user message with image content", () => {
@@ -747,6 +753,16 @@ describe("reasoning signature replay", () => {
     expect(messages[1]).toMatchObject({ reasoning_content: "plan", reasoning_content_signature: "sig-1" });
   });
 
+  it("repeats the reasoning text in reasoning_item.summary like qodercli", () => {
+    // Live 1.1.106 tool round: the assistant message carries both
+    // reasoning_content and reasoning_item.summary with the same text.
+    const messages = turn({ type: "thinking", thinking: "plan" });
+    expect(messages[1]).toMatchObject({
+      reasoning_content: "plan",
+      reasoning_item: { type: "reasoning", summary: [{ type: "summary_text", text: "plan" }] },
+    });
+  });
+
   it("never sends a signature without its reasoning", () => {
     const messages = turn({ type: "thinking", thinking: "", thinkingSignature: "sig-1" });
     expect(messages[1]).not.toHaveProperty("reasoning_content_signature");
@@ -766,5 +782,58 @@ describe("reasoning signature replay", () => {
       "none",
     );
     expect(messages[1]).not.toHaveProperty("reasoning_content_signature");
+  });
+
+  it("replays redacted reasoning as qodercli's reasoning_item", () => {
+    // Redacted thinking has no readable text, so pi stores the opaque payload in
+    // thinkingSignature with redacted:true. qodercli forwards it as
+    // reasoning_item.encrypted_content; dropping it loses the only thing the
+    // upstream can recognise the turn by.
+    const messages = turn({ type: "thinking", thinking: "", thinkingSignature: "enc-blob", redacted: true });
+    expect(messages[1]).toMatchObject({ reasoning_item: { type: "reasoning", encrypted_content: "enc-blob" } });
+    expect(messages[1]).not.toHaveProperty("reasoning_content_signature");
+  });
+
+  it("keeps a redacted-only assistant turn in the request with a placeholder", () => {
+    // A turn with nothing but redacted reasoning has no visible text, and the
+    // gateway drops a null-content assistant message along with its tool calls.
+    const messages = transformMessagesForQoder(
+      [
+        { role: "user", content: "go", timestamp: 0 },
+        {
+          role: "assistant",
+          content: [{ type: "thinking", thinking: "", thinkingSignature: "enc-blob", redacted: true }],
+        },
+        { role: "user", content: "next", timestamp: 0 },
+      ] as never,
+      "all",
+    );
+    expect((messages[1] as { content: string }).content).toBe(" ");
+  });
+});
+
+describe("user image messages", () => {
+  it("sends image parts under both content and contents like qodercli", () => {
+    // qodercli's _5s() repeats an image-bearing parts array under `contents`;
+    // a vision turn sent by the official client always carries both keys.
+    const messages = transformMessagesForQoder([
+      {
+        role: "user",
+        content: [
+          { type: "text", text: "what is this?" },
+          { type: "image", data: "AAAA", mimeType: "image/png" },
+        ],
+        timestamp: 0,
+      },
+    ] as never);
+    const user = messages[0] as { role: string; content: unknown; contents?: unknown };
+    expect(user.role).toBe("user");
+    expect(user.contents).toEqual(user.content);
+    expect(user.content).toContainEqual({ type: "image_url", image_url: { url: "data:image/png;base64,AAAA" } });
+  });
+
+  it("keeps a plain text user message a bare string", () => {
+    const messages = transformMessagesForQoder([{ role: "user", content: "hello", timestamp: 0 }] as never);
+    expect(messages[0]).toEqual({ role: "user", content: "hello" });
   });
 });

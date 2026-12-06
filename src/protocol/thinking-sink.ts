@@ -58,6 +58,9 @@ export class ThinkingSink {
   pushReasoning(text: string): void {
     const cleaned = stripDsmlResidue(stripThinkingTags(text));
     if (!cleaned) return;
+    // An empty-but-signalled reasoning delta opens the block on purpose: the
+    // signature that follows belongs to a thinking block, even when the text
+    // itself was redacted upstream.
     this.openReasoning();
     const block = this.output.content[this.reasoningBlockIndex as number] as ThinkingContent;
     block.thinking += cleaned;
@@ -67,6 +70,50 @@ export class ThinkingSink {
       delta: cleaned,
       partial: this.output,
     });
+  }
+
+  /**
+   * Record the opaque reasoning signature Qoder streams alongside (or instead
+   * of) `reasoning_content`.
+   *
+   * qodercli emits it as a `signature_delta` and expects the exact same value
+   * back on the assistant message of the next round; pi carries it on the
+   * thinking block as `thinkingSignature`, which transform.ts replays. The block
+   * is opened here when the signature arrives before any thinking text (the
+   * redacted-reasoning case), so the signature is never dropped on the floor.
+   */
+  pushSignature(signature: string): void {
+    if (!signature) return;
+    this.openReasoning();
+    const block = this.output.content[this.reasoningBlockIndex as number] as ThinkingContent;
+    block.thinkingSignature = (block.thinkingSignature ?? "") + signature;
+  }
+
+  /**
+   * Structured reasoning metadata: qodercli's `reasoning_item`.
+   *
+   * Two shapes matter on the wire:
+   *  - `summary[].text` carries reasoning text when the plain
+   *    `reasoning_content` channel is empty (some upstreams only fill it there);
+   *  - `encrypted_content` carries redacted reasoning, which pi represents as a
+   *    thinking block with `redacted: true` and the opaque payload stored in
+   *    `thinkingSignature` (pi's documented contract for replayed redactions).
+   *
+   * Returns true when the item carried an encrypted payload (redacted reasoning).
+   */
+  pushReasoningItem(item: { summary?: Array<{ text?: string }>; encrypted_content?: string }): boolean {
+    const summaryText = (item.summary ?? []).map((part) => (typeof part.text === "string" ? part.text : "")).join("");
+    if (summaryText) this.pushReasoning(summaryText);
+
+    const encrypted = typeof item.encrypted_content === "string" ? item.encrypted_content : "";
+    if (!encrypted) return false;
+    this.openReasoning();
+    const block = this.output.content[this.reasoningBlockIndex as number] as ThinkingContent;
+    block.redacted = true;
+    // Redacted blocks carry no readable text; the encrypted blob replaces it.
+    block.thinking = "";
+    block.thinkingSignature = (block.thinkingSignature ?? "") + encrypted;
+    return true;
   }
 
   /** Content-channel text, tag-parsed into text or thinking blocks. */

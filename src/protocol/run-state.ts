@@ -109,14 +109,24 @@ function runDisplayName(text: string): string {
   return trimmed.length > 10 ? trimmed.slice(0, 10) : trimmed;
 }
 
-function createBusiness(product: string, name: string, modelKey: string): QoderRunBusiness {
+/**
+ * Build the run's business identity.
+ *
+ * qodercli keys the run by `request_set_id` and uses **the same value** as
+ * `business.id`: a captured 1.1.106 request carries
+ * `request_set_id === business.id === <uuid>` (and the closing event repeats
+ * it). Minting a second, independent uuid here splits the run from the ledger's
+ * view of it — the closing event's `business.id` would name an id no request
+ * ever carried, so the run cannot be matched to its model or its requests.
+ */
+function createBusiness(product: string, name: string, modelKey: string, requestSetId: string): QoderRunBusiness {
   return {
     product,
     // business.version carries the client version (qodercli pins its own);
     // mirror the dynamic COSY client identity this plugin signs requests with.
     version: getGatewayCosyVersion(),
     type: "agent",
-    id: crypto.randomUUID(),
+    id: requestSetId,
     name: runDisplayName(name),
     begin_at: Date.now(),
     stage: "init",
@@ -170,9 +180,11 @@ export function getQoderRunIdentity(input: QoderRunRequest): QoderRunIdentity {
 
   let state = continuation ? runStates.get(key) : undefined;
   if (!state) {
+    // One id for both: qodercli's request_set_id IS its business.id.
+    const requestSetId = crypto.randomUUID();
     state = {
-      requestSetId: crypto.randomUUID(),
-      business: createBusiness(input.product, input.lastUserText, input.model),
+      requestSetId,
+      business: createBusiness(input.product, input.lastUserText, input.model, requestSetId),
     };
     runStates.set(key, state);
   }

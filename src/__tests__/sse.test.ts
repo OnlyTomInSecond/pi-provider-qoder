@@ -49,3 +49,42 @@ describe("non-200 envelopes", () => {
     expect(decodeQoderSseData(envelope(500, "[DONE]"))).toEqual({ type: "done" });
   });
 });
+
+describe("out-of-band chat chunks", () => {
+  it("skips a notification chunk that parses as JSON", () => {
+    // qodercli returns early on frames carrying `notifications` (or
+    // `firstTokenDuration`); they are JSON, so a prefix check alone misses them.
+    const data = sseEnvelope({ notifications: [{ id: "n1" }] })
+      .slice(5)
+      .trim();
+    expect(decodeQoderSseData(data)).toEqual({ type: "empty" });
+  });
+
+  it("skips a firstTokenDuration frame", () => {
+    const data = sseEnvelope({ firstTokenDuration: 120 }).slice(5).trim();
+    expect(decodeQoderSseData(data)).toEqual({ type: "empty" });
+  });
+});
+
+describe("upstream error chunks", () => {
+  const data = (value: object) => sseEnvelope(value).slice(5).trim();
+
+  it("fails a frame carrying an error key", () => {
+    expect(() => decodeQoderSseData(data({ error: { message: "boom" } }))).toThrow(/Qoder upstream error/);
+  });
+
+  it("fails a code+message frame without choices", () => {
+    expect(() => decodeQoderSseData(data({ code: "500", message: "boom" }))).toThrow(/Qoder upstream error/);
+  });
+
+  it("accepts a zero code when the frame carries choices", () => {
+    // qodercli only treats a non-200 code as an error on a frame without
+    // `choices`; a reply tagged code:"0" must still stream.
+    const payload = decodeQoderSseData(data({ code: "0", choices: [{ delta: { content: "OK" } }] }));
+    expect(payload.type).toBe("payload");
+  });
+
+  it("does not treat numeric 200 as an error", () => {
+    expect(() => decodeQoderSseData(data({ code: "200", message: "ok" }))).not.toThrow();
+  });
+});

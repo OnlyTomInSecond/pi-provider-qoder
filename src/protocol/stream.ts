@@ -34,6 +34,7 @@ import { type QoderRunBusiness, runTerminalStage } from "./run-state.js";
 import { decodeQoderSseData } from "./sse.js";
 import { isDegenerateDsmlTurn } from "./thinking.js";
 import { isThinkingRequested, ThinkingSink } from "./thinking-sink.js";
+import type { ToolCallDelta } from "./tool-calls.js";
 import { ToolCallAccumulator } from "./tool-calls.js";
 import { applyQoderUsage } from "./usage.js";
 
@@ -73,6 +74,29 @@ function mapFinishReason(reason: string): MappedFinishReason {
     default:
       return { stopReason: "error", errorMessage: `Qoder finish_reason: ${reason}` };
   }
+}
+
+/**
+ * Normalize a delta's tool calls into the accumulator's native shape.
+ *
+ * qodercli accepts both the OpenAI `tool_calls` array and the legacy single
+ * `function_call` object: it folds the old shape into `{index: 0, function}`
+ * and, the first time the call becomes identifiable, gives it a synthetic
+ * `fc_<chunk id>_<index>` id so later argument-only deltas can still key it.
+ * Dropping or failing the legacy shape here would lose the call entirely.
+ */
+function normalizeToolCallDeltas(
+  delta: { tool_calls?: ToolCallDelta[]; function_call?: { name?: string; arguments?: string } },
+  chunkID?: string,
+): ToolCallDelta[] {
+  if (delta.tool_calls && Array.isArray(delta.tool_calls) && delta.tool_calls.length > 0) return delta.tool_calls;
+  const legacy = delta.function_call;
+  if (!legacy) return [];
+  // The id is only minted when the name arrives: an arguments-only continuation
+  // keys the same state through `index` and must not rename it.
+  return legacy.name
+    ? [{ index: 0, id: `fc_${chunkID ?? "chunk"}_0`, function: legacy }]
+    : [{ index: 0, function: legacy }];
 }
 
 function zeroUsage(): AssistantMessage["usage"] {
@@ -287,6 +311,17 @@ export function streamQoder(
               "X-Qoder-Model": model.name,
               "X-Session-ID": request.sessionID,
               "X-RequestSet-ID": reqBody.request_set_id as string,
+              // qodercli's infer signer tags the call with the upstream model key
+              // and its catalog source (`X-Model-Key`/`X-Model-Source`); a live
+              // 1.1.106 capture carries both on every chat request.
+              "X-Model-Key": qoderModel,
+              "X-Model-Source":
+                typeof (reqBody.model_config as { source?: unknown } | undefined)?.source === "string"
+                  ? (reqBody.model_config as { source: string }).source
+                  : "system",
+              // The global client pins the region header; the CN build sends none
+              // (qodercli's `sC()` returns undefined when it runs as qoderclicn).
+              ...(providerMode === "global" ? { "X-Qoder-Region": "2" } : {}),
               ...headers,
             },
             model.headers,
@@ -453,7 +488,9 @@ export function streamQoder(
               }
               if (inner.choices && inner.choices.length > 0) {
                 const choice = inner.choices[0];
-                const delta = choice.delta;
+                // qodercli reads the turn from `delta` and falls back to `message`:
+                // some gateway variants stream whole messages instead of deltas.
+                const delta = choice.delta ?? choice.message;
 
                 if (delta) {
                   // Any raw generation field ends recovery for this stream: a
@@ -462,6 +499,8 @@ export function streamQoder(
                   if (
                     delta.reasoning_content ||
                     delta.content ||
+                    delta.reasoning_item ||
+                    delta.signature ||
                     (Array.isArray(delta.tool_calls) && delta.tool_calls.length > 0)
                   ) {
                     sawModelOutput = true;
@@ -478,15 +517,28 @@ export function streamQoder(
                     processDsmlChunk(delta.reasoning_content, true);
                   }
 
+                  // 1b. Structured reasoning metadata (qodercli's reasoning_item):
+                  // summary text fills a reasoning channel the upstream left empty,
+                  // and an encrypted payload is redacted reasoning that has to be
+                  // replayed verbatim on the next round.
+                  if (delta.reasoning_item) {
+                    thinking.pushReasoningItem(delta.reasoning_item);
+                  }
+
+                  // 1c. Opaque reasoning signature. qodercli streams it separately
+                  // from the reasoning text and expects it back unchanged; pi
+                  // carries it on the thinking block, which transform.ts replays.
+                  if (delta.signature) thinking.pushSignature(delta.signature);
+
                   // 2. Process text content. DSML tool calls may be embedded in
                   // delta.content when the gateway fails to expose tool_calls.
                   if (delta.content) {
                     processDsmlChunk(delta.content, false);
                   }
-                  // 3. Process native structured tool calls.
-                  if (delta.tool_calls && Array.isArray(delta.tool_calls)) {
-                    for (const tc of delta.tool_calls) toolCalls.processNativeDelta(tc);
-                  }
+                  // 3. Process native structured tool calls. The legacy
+                  // single-call `function_call` shape is normalized into the same
+                  // path so it is not silently dropped.
+                  for (const tc of normalizeToolCallDeltas(delta, inner.id)) toolCalls.processNativeDelta(tc);
                 }
 
                 if (choice.finish_reason) {

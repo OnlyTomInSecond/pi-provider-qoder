@@ -13,7 +13,8 @@ import {
 import type { QoderIdentity } from "../auth/oauth.js";
 import type { QoderModelEntry } from "../catalog.js";
 import { resolveMaxOutputTokens, resolveReasoningReplay } from "../qoder-settings.js";
-import type { QoderMode } from "../region.js";
+import { getQoderSessionType, type QoderMode } from "../region.js";
+import { markPromptCacheTail } from "./cache-control.js";
 import { getQoderRunIdentity } from "./run-state.js";
 import { contentToText, transformMessagesForQoder, transformTools } from "./transform.js";
 
@@ -177,6 +178,40 @@ function buildParameters(
 }
 
 /**
+ * Project the catalog entry onto the model_config shape qodercli posts.
+ *
+ * The catalog entry is not the wire object: qodercli's `model_config` is
+ * `{key, display_name, model, is_vl, is_reasoning, max_input_tokens, source,
+ * format, api_key, url}`. Forwarding the raw entry instead (as this plugin used
+ * to) ships fields the client never sends — `context_config`,
+ * `thinking_config`, `enable`, `price_factor` — and omits ones it always sends
+ * (`model: ""`, `format`, `source`, `api_key`, `url`).
+ *
+ * `is_reasoning` is decided by the caller, because the gateway routes a model as
+ * reasoning-enabled from this flag and it must agree with `enable_thinking`.
+ */
+export function projectQoderModelConfig(
+  modelConfig: QoderModelEntry,
+  options: { isReasoning: boolean },
+): Record<string, unknown> {
+  const projected: Record<string, unknown> = {
+    key: modelConfig.key,
+    // qodercli falls back to its local-machine marker for a custom model and
+    // an empty string for a catalog one; there is no custom-model path here.
+    model: "",
+    is_vl: modelConfig.is_vl === true,
+    is_reasoning: options.isReasoning,
+  };
+  if (typeof modelConfig.display_name === "string") projected.display_name = modelConfig.display_name;
+  if (typeof modelConfig.max_input_tokens === "number") projected.max_input_tokens = modelConfig.max_input_tokens;
+  projected.source = typeof modelConfig.source === "string" ? modelConfig.source : "system";
+  projected.format = "openai";
+  projected.api_key = "";
+  projected.url = "";
+  return projected;
+}
+
+/**
  * Build the logical Qoder chat payload for one model round.
  *
  * Pure with respect to I/O: identity and model config are resolved by the
@@ -265,7 +300,9 @@ export function buildQoderChatRequest(input: QoderChatRequestInput): QoderChatRe
     is_retry: isResumeAttempt(options),
     source: 1,
     version: "3",
-    session_type: "qodercli",
+    // qodercli's own default per build: `qoderclicn` for the CN client,
+    // `qodercli` for the global one (QODER_SESSION_TYPE overrides both).
+    session_type: getQoderSessionType(providerMode, options?.env),
     agent_id: "agent_common",
     task_id: "common",
     aliyun_user_type: "",
@@ -273,7 +310,13 @@ export function buildQoderChatRequest(input: QoderChatRequestInput): QoderChatRe
     // folded into one string. The gateway additionally honors the leading
     // role:system message below, which is what the model actually reads.
     system: systemText,
-    messages: systemText ? [{ role: "system", content: systemText }, ...normalizedMessages] : normalizedMessages,
+    // qodercli's `lAt()` marks the prompt tail with a prompt-cache marker
+    // (`{cache_control:{type:"ephemeral"}}`) right before sending, so the server
+    // can reuse everything up to the newest turn. A captured 1.1.106 tool round
+    // carries it on the last `tool` message.
+    messages: markPromptCacheTail(
+      systemText ? [{ role: "system", content: systemText }, ...normalizedMessages] : normalizedMessages,
+    ),
     tools: toolsRaw || [],
     parameters,
     chat_context: {
@@ -290,7 +333,12 @@ export function buildQoderChatRequest(input: QoderChatRequestInput): QoderChatRe
       features: [],
       text: lastUserText,
     },
-    model_config: thinkingEnabled ? modelConfig : { ...modelConfig, is_reasoning: false },
+    // qodercli's model_config, not the raw catalog entry: the extra catalog keys
+    // (context_config, thinking_config, enable, price_factor) are not part of the
+    // client's wire shape, and is_reasoning must agree with enable_thinking.
+    model_config: projectQoderModelConfig(modelConfig, {
+      isReasoning: thinkingEnabled && !!modelConfig.is_reasoning,
+    }),
     // Stable per run: same id/name/begin_at across the run's requests; stage
     // advances init -> start -> processing like qodercli's lifecycle.
     business,

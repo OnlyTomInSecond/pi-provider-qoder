@@ -9,9 +9,10 @@ import {
 import { afterEach, describe, expect, it } from "vitest";
 import { type QoderModelEntry, staticModels } from "../catalog.js";
 import { buildQoderChatRequest, isResumeAttempt, QODER_RESUME_ATTEMPT } from "../protocol/request-builder.js";
-import { clearQoderRunRegistry } from "../protocol/run-state.js";
+import { clearQoderRunRegistry, getQoderRunIdentity } from "../protocol/run-state.js";
 
 const lite = staticModels.find((model) => model.id === "Lite") as Model<Api>;
+const ultimate = staticModels.find((model) => model.id === "Ultimate") as Model<Api>;
 const identity = { userID: "user-1", name: "Test", email: "t@example.com", machineID: "machine-1" };
 
 function makeContext(systemPrompt = "", tools: Context["tools"] = [], userText = "hi"): TranscriptContext {
@@ -56,7 +57,7 @@ describe("buildQoderChatRequest", () => {
     // No catalog signal either way: qodercli also sends reasoning_effort
     // "none" to switch the gateway off the reasoning path.
     expect(parameters.reasoning_effort).toBe("none");
-    expect(parameters.max_tokens).toBe(32768);
+    expect(parameters.max_tokens).toBe(32_000);
   });
 
   it("raises the output cap through QODER_MAX_OUTPUT_TOKENS", () => {
@@ -68,7 +69,7 @@ describe("buildQoderChatRequest", () => {
   it("ignores an out-of-range QODER_MAX_OUTPUT_TOKENS", () => {
     for (const value of ["0", "-1", "200000", "nope"]) {
       const request = build({ env: { QODER_MAX_OUTPUT_TOKENS: value } });
-      expect((request.body.parameters as Record<string, unknown>).max_tokens).toBe(32768);
+      expect((request.body.parameters as Record<string, unknown>).max_tokens).toBe(32_000);
     }
   });
 
@@ -218,5 +219,149 @@ describe("tool_choice parity", () => {
   it("forwards the host's tool choice only when it is set", () => {
     expect(build({ toolChoice: "none" }).body.parameters).toMatchObject({ tool_choice: "none" });
     expect(build().body.parameters).not.toHaveProperty("tool_choice");
+  });
+});
+
+describe("model_config parity", () => {
+  // qodercli's model_config is a projection, not the catalog entry:
+  // {key, display_name, model, is_vl, is_reasoning, max_input_tokens, source,
+  // format, api_key, url}. The raw entry carries extra keys the client never
+  // posts and omits ones it always does.
+  it("posts qodercli's model_config shape, not the raw catalog entry", () => {
+    const { body } = build({ reasoning: "high" }, ultimate, {
+      key: "ultimate",
+      display_name: "Ultimate",
+      is_vl: true,
+      is_reasoning: true,
+      max_input_tokens: 200000,
+      source: "system",
+      context_config: { small: { token_count: 200000, is_default: true } },
+      thinking_config: { enabled: { efforts: {} } },
+      price_factor: 0.5,
+      enable: true,
+    });
+    const config = body.model_config as Record<string, unknown>;
+    expect(config).toEqual({
+      key: "ultimate",
+      display_name: "Ultimate",
+      model: "",
+      is_vl: true,
+      is_reasoning: true,
+      max_input_tokens: 200000,
+      source: "system",
+      format: "openai",
+      api_key: "",
+      url: "",
+    });
+    // Keys the official client never sends must not leak through.
+    for (const extra of ["context_config", "thinking_config", "price_factor", "enable"]) {
+      expect(config).not.toHaveProperty(extra);
+    }
+  });
+
+  it("defaults the missing catalog fields the way the client does", () => {
+    const { body } = build(undefined, lite, { key: "lite" });
+    expect(body.model_config).toEqual({
+      key: "lite",
+      model: "",
+      is_vl: false,
+      is_reasoning: false,
+      source: "system",
+      format: "openai",
+      api_key: "",
+      url: "",
+    });
+  });
+
+  it("drops is_reasoning when thinking is disabled for the request", () => {
+    // The gateway routes a model as reasoning-enabled from this flag, so it has
+    // to agree with enable_thinking rather than the catalog's capability.
+    const { body } = build(undefined, ultimate, { key: "ultimate", is_reasoning: true });
+    expect(body.parameters).toMatchObject({ enable_thinking: false });
+    expect(body.model_config).toMatchObject({ is_reasoning: false });
+  });
+});
+describe("region-specific session identity", () => {
+  // The two official bundles post the same body except for `session_type`: the
+  // CN build's own constant reads `To ? "qoderclicn" : "qodercli"`. The business
+  // product stays `cli` in both (the CN build's `qoder_cli_cn` is telemetry).
+  it("sends qodercli's session_type for the global build", () => {
+    expect(build().body.session_type).toBe("qodercli");
+  });
+
+  it("sends qoderclicn for the CN build", () => {
+    const request = buildQoderChatRequest({
+      model: lite,
+      context: makeContext(),
+      options: {},
+      providerMode: "cn",
+      modelConfig: { key: "lite" },
+      identity,
+    });
+    expect(request.body.session_type).toBe("qoderclicn");
+    expect((request.body.business as { product: string }).product).toBe("cli");
+  });
+
+  it("honours qodercli's QODER_SESSION_TYPE override", () => {
+    const request = buildQoderChatRequest({
+      model: lite,
+      context: makeContext(),
+      options: { env: { QODER_SESSION_TYPE: "my-host" } as never },
+      providerMode: "global",
+      modelConfig: { key: "lite" },
+      identity,
+    });
+    expect(request.body.session_type).toBe("my-host");
+  });
+});
+describe("run identity", () => {
+  it("uses the request_set_id as the run's business id", () => {
+    // Live 1.1.106 capture: request_set_id === business.id === the same uuid,
+    // repeated by the closing event. A second uuid would detach the ledger row.
+    const { body } = build();
+    expect(body.business).toMatchObject({ id: body.request_set_id });
+  });
+
+  it("reuses the same id across the run's tool rounds", () => {
+    // A tool round continues the run: the id must stay put so the ledger keeps
+    // one row per agentic execution instead of one per HTTP request.
+    const first = getQoderRunIdentity({
+      mode: "global",
+      model: "lite",
+      sessionId: "session-a",
+      messages: [{ role: "user", content: "go" }],
+      lastUserText: "go",
+      product: "cli",
+    });
+    const second = getQoderRunIdentity({
+      mode: "global",
+      model: "lite",
+      sessionId: "session-a",
+      messages: [
+        { role: "user", content: "go" },
+        { role: "assistant", content: " ", tool_calls: [{ id: "c1" }] },
+        { role: "tool", tool_call_id: "c1", content: "done" },
+      ],
+      lastUserText: "go",
+      product: "cli",
+    });
+    expect(second.requestSetId).toBe(first.requestSetId);
+    expect(second.business.id).toBe(first.requestSetId);
+    expect(second.business.stage).toBe("processing");
+  });
+});
+describe("prompt-cache marker", () => {
+  it("marks the prompt tail of the outgoing messages", () => {
+    // qodercli's lAt() applies the marker right before sending; it never
+    // appears in the transformed history, only in the wire messages array.
+    const context = normalizeContext({
+      systemPrompt: "s",
+      messages: [{ role: "user", content: [{ type: "text", text: "hi" }] }],
+      tools: [],
+    } as unknown as Context);
+    const { body } = build(undefined, lite, { key: "lite" }, context);
+    const messages = body.messages as Array<{ role: string; content: Array<{ cache_control?: unknown }> }>;
+    const tail = messages.at(-1)?.content ?? [];
+    expect(tail.at(-1)?.cache_control).toEqual({ type: "ephemeral" });
   });
 });
