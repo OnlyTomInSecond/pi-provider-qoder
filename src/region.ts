@@ -119,6 +119,22 @@ export function getQoderQueueStatusURL(mode: QoderMode): string {
   return `${getQoderBaseUrl(mode)}algo/api/v2/service/ask/queue/status`;
 }
 
+/**
+ * qodercli's built-in WebSearch / WebFetch endpoints (service type `center`).
+ *
+ * Both take `{ payload: JSON.stringify(...), encodeVersion: "1" }`, COSY-signed:
+ * WebSearch `{query, allowed_domains?, blocked_domains?, timeRange, contents,
+ * request_set_id?}` -> `{pageItems, requestId}`; WebFetch `{url, maxAge,
+ * timeout, formats:["markdown"]}` -> `{results:[{markdown|text, metadata}]}`.
+ */
+export function getQoderWebSearchURL(mode: QoderMode): string {
+  return `${getQoderRegionConfig(mode).centerUrl}/algo/api/v1/webSearch/oneSearch?Encode=1`;
+}
+
+export function getQoderWebFetchURL(mode: QoderMode): string {
+  return `${getQoderRegionConfig(mode).centerUrl}/algo/api/v1/webFetch?Encode=1`;
+}
+
 /** qodercli's job-token refresh/exchange pair (no COSY signature, body-carried secrets). */
 export function getQoderJobRefreshURL(mode: QoderMode): string {
   return `${getQoderRegionConfig(mode).openApiUrl}/api/v1/jobToken/refresh`;

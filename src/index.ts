@@ -11,8 +11,10 @@ import { getCachedModels, isCacheStale, updateQoderModelsCache } from "./catalog
 import { registerQoderCreditDisplay } from "./credit-display.js";
 import { debugLog } from "./debug.js";
 import { streamQoder } from "./protocol/stream.js";
+import { resolveWebToolsEnabled } from "./qoder-settings.js";
 import { getQoderBaseUrl, getQoderRegionConfig, QODER_MODES, type QoderMode } from "./region.js";
 import { registerQoderSettingsUi } from "./settings-ui.js";
+import { QODER_WEB_TOOL_NAMES, registerQoderWebTools } from "./web-tools.js";
 
 // Stock pi never reads a `fetchUsage` reference off the oauth config: it is
 // absent from pi-coding-agent 0.75.5 through 1.4.0. The hook is only meaningful
@@ -171,10 +173,28 @@ export default async function (pi: ExtensionAPI) {
   });
 
   for (const mode of QODER_MODES) registerQoderProvider(pi, mode);
+  registerQoderWebTools(pi);
   registerQoderCreditDisplay(pi);
   // Re-registering a provider after the user edits `/qoder-settings` refreshes
-  // the model metadata (context window / max output) without a `/reload`.
+  // the model metadata (context window / max output) without a `/reload`. The
+  // web-tool switch is applied only when it changed, so a user who deactivated
+  // those tools for a session does not get them forced back by an unrelated edit.
+  // `setActiveTools` cannot unregister, so a disabled tool keeps its (inert)
+  // registration but stops being active.
+  let webToolsEnabled = resolveWebToolsEnabled();
   registerQoderSettingsUi(pi, () => {
     for (const mode of QODER_MODES) registerQoderProvider(pi, mode);
+    const wanted = resolveWebToolsEnabled();
+    if (wanted === webToolsEnabled) return;
+    webToolsEnabled = wanted;
+    if (typeof pi.setActiveTools !== "function") return;
+    const active = pi.getActiveTools();
+    const isWebTool = (name: string) => (QODER_WEB_TOOL_NAMES as readonly string[]).includes(name);
+    if (wanted) {
+      registerQoderWebTools(pi);
+      pi.setActiveTools([...new Set([...active, ...QODER_WEB_TOOL_NAMES])]);
+    } else {
+      pi.setActiveTools(active.filter((name) => !isWebTool(name)));
+    }
   });
 }

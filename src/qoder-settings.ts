@@ -39,6 +39,11 @@ export interface QoderSettings {
   streamIdleTimeoutMs?: number;
   /** Minimum gap between streamed text/thinking deltas (0 = flush every event). */
   streamDeltaIntervalMs?: number;
+  /**
+   * Register Qoder's `web_search` / `web_fetch` tools. Absent means enabled,
+   * which is the default: they cost no Credits until the model calls them.
+   */
+  webTools?: boolean;
   /** Verbose diagnostics for best-effort failures. */
   debug?: boolean;
 }
@@ -113,6 +118,7 @@ export function normalizeQoderSettings(raw: unknown): QoderSettings {
   if (streamIdleTimeoutMs !== undefined) settings.streamIdleTimeoutMs = streamIdleTimeoutMs;
   const streamDeltaIntervalMs = nonNegativeInteger(value.streamDeltaIntervalMs, MAX_STREAM_DELTA_MS);
   if (streamDeltaIntervalMs !== undefined) settings.streamDeltaIntervalMs = streamDeltaIntervalMs;
+  if (typeof value.webTools === "boolean") settings.webTools = value.webTools;
   if (typeof value.debug === "boolean") settings.debug = value.debug;
   return settings;
 }
@@ -250,4 +256,16 @@ export function resolveDebugEnabled(env?: Readonly<Record<string, string | undef
   const raw = env?.QODER_DEBUG ?? process.env.QODER_DEBUG;
   if (raw !== undefined && raw.trim() !== "" && raw.trim().toLowerCase() !== "0") return true;
   return readQoderSettings().debug === true;
+}
+
+/**
+ * Qoder WebSearch/WebFetch tools: `QODER_WEB_TOOLS=0` (or `off`) or the
+ * settings file can disable them. Enabled by default — the tools are inert
+ * until the model calls one.
+ */
+export function resolveWebToolsEnabled(env?: Readonly<Record<string, string | undefined>>): boolean {
+  const raw = (env?.QODER_WEB_TOOLS ?? process.env.QODER_WEB_TOOLS)?.trim().toLowerCase();
+  if (raw === "0" || raw === "false" || raw === "off" || raw === "no") return false;
+  if (raw === "1" || raw === "true" || raw === "on" || raw === "yes") return true;
+  return readQoderSettings().webTools !== false;
 }

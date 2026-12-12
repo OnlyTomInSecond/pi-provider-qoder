@@ -105,6 +105,24 @@ describe("registerQoderSettingsUi", () => {
     expect(fake.notes.at(-1)?.level).toBe("warning");
   });
 
+  it("toggles the web tools from the main menu", async () => {
+    const apply = vi.fn();
+    const fake = harness(["Web tools (web_search / web_fetch): on", "Done"]);
+    registerQoderSettingsUi(fake.pi, apply);
+    await fake.handler("", fake.ctx);
+    expect(readQoderSettings()).toEqual({ webTools: false });
+    expect(apply).toHaveBeenCalledTimes(1);
+    expect(fake.notes.at(-1)?.message).toContain("Web tools: off");
+  });
+
+  it("toggles the web tools back on", async () => {
+    writeQoderSettings({ webTools: false });
+    const fake = harness(["Web tools (web_search / web_fetch): off", "Done"]);
+    registerQoderSettingsUi(fake.pi, () => {});
+    await fake.handler("", fake.ctx);
+    expect(readQoderSettings()).toEqual({ webTools: true });
+  });
+
   it("toggles debug logging from the advanced menu", async () => {
     const fake = harness(["Advanced…", "Debug logging: off", "Back", "Done"]);
     registerQoderSettingsUi(fake.pi, () => {});

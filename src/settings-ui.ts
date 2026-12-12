@@ -47,6 +47,7 @@ export function describeQoderSettings(settings: QoderSettings): string {
     `Replay prior reasoning: ${settings.replayReasoning ?? "none"}`,
     `Stream idle timeout: ${settings.streamIdleTimeoutMs ?? DEFAULT_STREAM_IDLE_TIMEOUT_MS} ms`,
     `Delta interval: ${settings.streamDeltaIntervalMs ?? DELTA_FLUSH_INTERVAL_MS} ms`,
+    `Web tools: ${settings.webTools === false ? "off" : "on"}`,
     `Debug logging: ${settings.debug === true ? "on" : "off"}`,
     `Settings file: ${getQoderSettingsPath()}`,
   ].join("\n");
@@ -144,6 +145,13 @@ export function applySettingsArguments(args: string, current: QoderSettings): Se
     return { settings: { ...next, debug: value === "on" }, message: "" };
   }
 
+  if (key === "web") {
+    if (value !== "on" && value !== "off") {
+      return { error: true, message: "Usage: /qoder-settings web <on|off>" };
+    }
+    return { settings: { ...next, webTools: value === "on" }, message: "" };
+  }
+
   return {
     error: true,
     message: [
@@ -153,6 +161,7 @@ export function applySettingsArguments(args: string, current: QoderSettings): Se
       "  reasoning <none|last|all>      replay of prior thinking",
       "  stream-idle <ms|default>       stream idle timeout",
       "  stream-delta <ms|default>      delta coalescing interval",
+      "  web <on|off>                   Qoder web_search / web_fetch tools",
       "  debug <on|off>                 verbose diagnostics",
       "Without arguments the interactive menu opens.",
     ].join("\n"),
@@ -333,6 +342,7 @@ export function registerQoderSettingsUi(pi: ExtensionAPI, apply: () => void): vo
           `Context window: ${contextLabel(current)}`,
           `Max output tokens: ${current.maxOutputTokens ?? DEFAULT_OUTPUT_TOKENS}`,
           `Replay prior reasoning: ${current.replayReasoning ?? "none"}`,
+          `Web tools (web_search / web_fetch): ${current.webTools === false ? "off" : "on"}`,
           "Advanced…",
           "Reset to defaults",
           "Done",
@@ -341,6 +351,7 @@ export function registerQoderSettingsUi(pi: ExtensionAPI, apply: () => void): vo
         if (choice.startsWith("Context window")) await editContext(ctx);
         else if (choice.startsWith("Max output tokens")) await editOutput(ctx);
         else if (choice.startsWith("Replay prior reasoning")) await editReasoning(ctx);
+        else if (choice.startsWith("Web tools")) persist({ ...current, webTools: current.webTools === false }, ctx);
         else if (choice === "Advanced…") await editAdvanced(ctx);
         else if (choice === "Reset to defaults") persist({}, ctx);
       }

@@ -14,6 +14,7 @@ import {
   resolveReasoningReplay,
   resolveStreamDeltaIntervalMs,
   resolveStreamIdleTimeoutMs,
+  resolveWebToolsEnabled,
   writeQoderSettings,
 } from "../qoder-settings.js";
 import { applySettingsArguments, describeQoderSettings } from "../settings-ui.js";
@@ -115,6 +116,17 @@ describe("resolvers", () => {
     expect(resolveDebugEnabled()).toBe(true);
   });
 
+  it("enables the web tools by default and honors either switch to disable them", () => {
+    expect(resolveWebToolsEnabled()).toBe(true);
+    expect(resolveWebToolsEnabled({})).toBe(true);
+    writeQoderSettings({ webTools: false });
+    expect(resolveWebToolsEnabled()).toBe(false);
+    // An env override wins in both directions.
+    expect(resolveWebToolsEnabled({ QODER_WEB_TOOLS: "1" })).toBe(true);
+    writeQoderSettings({ webTools: true });
+    expect(resolveWebToolsEnabled({ QODER_WEB_TOOLS: "off" })).toBe(false);
+  });
+
   it("lets environment variables win over the settings file", () => {
     writeQoderSettings({ maxOutputTokens: 65536, contextWindow: 400000, replayReasoning: "last" });
     expect(resolveMaxOutputTokens({ QODER_MAX_OUTPUT_TOKENS: "131072" })).toBe(131072);
@@ -169,6 +181,7 @@ describe("applySettingsArguments", () => {
     expect(applySettingsArguments("stream-idle 60000", {}).settings).toEqual({ streamIdleTimeoutMs: 60000 });
     expect(applySettingsArguments("stream-delta 0", {}).settings).toEqual({ streamDeltaIntervalMs: 0 });
     expect(applySettingsArguments("debug on", {}).settings).toEqual({ debug: true });
+    expect(applySettingsArguments("web off", {}).settings).toEqual({ webTools: false });
     expect(applySettingsArguments("reset", { maxOutputTokens: 65536 })).toEqual({
       settings: {},
       message: "Qoder settings reset to defaults.",
@@ -189,6 +202,7 @@ describe("applySettingsArguments", () => {
       "stream-idle 0",
       "stream-delta -1",
       "debug maybe",
+      "web maybe",
       "wat",
     ]) {
       const result = applySettingsArguments(args, {});
@@ -205,6 +219,8 @@ describe("applySettingsArguments", () => {
     expect(summary).toContain("Replay prior reasoning: last");
     expect(applySettingsArguments("show", {}).message).toContain("Context window: catalog default");
     expect(applySettingsArguments("show", {}).message).toContain("Debug logging: off");
+    expect(applySettingsArguments("show", {}).message).toContain("Web tools: on");
+    expect(describeQoderSettings({ webTools: false })).toContain("Web tools: off");
     expect(applySettingsArguments("stream-idle default", { streamIdleTimeoutMs: 60000 }).settings).toEqual({});
     expect(applySettingsArguments("stream-delta default", { streamDeltaIntervalMs: 100 }).settings).toEqual({});
   });
