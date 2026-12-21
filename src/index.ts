@@ -68,7 +68,7 @@ function createQoderOAuth(mode: QoderMode): QoderOAuth {
     // structuredClone before invoking it, and its bundled catalog contains a
     // model with a non-cloneable property -> "The object can not be cloned."
     // removes qoder from `omp models`. Models are supplied at registration
-    // via `modelsForProvider` and refreshed by the startup/session cache hooks.
+    // via `modelsForProvider` and refreshed through `refreshModels`.
     fetchUsage: (credentials) => fetchQoderUsageForMode(credentials, mode),
   };
 }
@@ -81,6 +81,15 @@ function registerQoderProvider(pi: ExtensionAPI, mode: QoderMode): void {
     models: modelsForProvider(mode),
     oauth: createQoderOAuth(mode),
     streamSimple: streamQoder,
+    // pi calls refreshModels during its own model refresh: cache-only during
+    // startup and with network after the interactive TUI is ready. Keeping the
+    // fetch here lets the host schedule it without blocking extension startup.
+    async refreshModels(context) {
+      if (context.allowNetwork && context.credential?.type === "oauth") {
+        await refreshQoderModelsCache(mode, context.credential.access, context.signal);
+      }
+      return modelsForProvider(mode);
+    },
   });
 }
 
@@ -92,7 +101,7 @@ function registerQoderProvider(pi: ExtensionAPI, mode: QoderMode): void {
  * this covers startup and the case where the cache was deleted while the token
  * is still valid.
  */
-async function refreshQoderModelsCache(mode: QoderMode, accessToken?: string): Promise<void> {
+async function refreshQoderModelsCache(mode: QoderMode, accessToken?: string, signal?: AbortSignal): Promise<void> {
   const region = getQoderRegionConfig(mode);
   // An empty token means "whatever account auth.json holds" (used to discover it).
   const creds = getCachedCredentials(accessToken ?? "", region.providerID);
@@ -107,6 +116,7 @@ async function refreshQoderModelsCache(mode: QoderMode, accessToken?: string): P
     creds?.name || region.userNameFallback,
     creds?.email || region.userEmailFallback,
     mode,
+    signal,
   );
 }
 
@@ -137,11 +147,12 @@ export default async function (pi: ExtensionAPI) {
   // of chaining their network round-trips sequentially. Each mode keeps its own
   // failure boundary so one bad region cannot block the other. They share
   // auth.json; the host credential store serializes updates under its lock.
+  // Only the PAT exchange runs here: pi awaits extension factories before it
+  // draws the TUI, so catalog I/O belongs in the deferred session refresh.
   await runPerMode(
     async (mode) => {
       const providerID = getQoderRegionConfig(mode).providerID;
-      await autoLoginQoderFromEnvironment(providerID, mode);
-      await refreshQoderModelsCache(mode);
+      await autoLoginQoderFromEnvironment(providerID, mode, { refreshModels: false });
     },
     (mode, error) => {
       const providerID = getQoderRegionConfig(mode).providerID;
@@ -150,12 +161,12 @@ export default async function (pi: ExtensionAPI) {
     },
   );
 
-  // Refresh once per session at startup if the cache is missing or stale,
-  // rather than on every message in the stream hot path.
+  // Interactive pi refreshes catalogs through refreshModels after the TUI is
+  // ready. Other session modes have no such host refresh after startup, so
+  // refresh there when the cache is missing or stale. Never await in a way
+  // that blocks a TUI session_start handler.
   pi.on("session_start", async (_event, ctx) => {
-    // The two regions are independent (own token, cache file, base URL), so
-    // refresh them concurrently instead of letting a slow catalog fetch for one
-    // delay the other.
+    if (ctx.mode === "tui") return;
     await runPerMode(
       async (mode) => {
         const providerID = getQoderRegionConfig(mode).providerID;

@@ -68,8 +68,17 @@ export function getQoderPatForMode(mode: QoderMode): string {
   return "";
 }
 
-/** Exchange an environment PAT before pi resolves its initial model. */
-export async function autoLoginQoderFromEnvironment(providerID: string, mode: QoderMode): Promise<void> {
+/**
+ * Exchange an environment PAT before pi resolves its initial model.
+ *
+ * `refreshModels: false` limits startup work to the credential exchange; the
+ * caller refreshes the catalog after the UI is ready.
+ */
+export async function autoLoginQoderFromEnvironment(
+  providerID: string,
+  mode: QoderMode,
+  options: { refreshModels?: boolean } = {},
+): Promise<void> {
   const pat = getQoderPatForMode(mode);
   if (!pat) return;
 
@@ -88,9 +97,10 @@ export async function autoLoginQoderFromEnvironment(providerID: string, mode: Qo
   // refreshQoderModelsCache. The PAT exchange above is authoritative for
   // *identity* and always runs, but the model list changes rarely and a fresh,
   // same-account cache is reused instead of re-fetched on every boot.
-  // (Blocking matters for `pi --list-models`, which can exit before background
-  // work completes — so the stale fetch is awaited, not fired-and-forgotten.)
-  if (isCacheStale(mode, qCreds.userID)) {
+  // Callers that need a fast startup pass refreshModels=false and refresh later.
+  // When enabled, the stale fetch is awaited so `pi --list-models` can see the
+  // result before the process exits.
+  if (options.refreshModels !== false && isCacheStale(mode, qCreds.userID)) {
     await updateQoderModelsCache(qCreds.access, qCreds.userID, qCreds.name, qCreds.email, mode);
   }
 }
