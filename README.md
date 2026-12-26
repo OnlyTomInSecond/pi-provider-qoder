@@ -112,7 +112,7 @@ pi's `/settings` only edits pi's own settings; extensions expose theirs through 
 /qoder-settings stream-idle 60000   # max gap between chunks; default = 300000
 /qoder-settings stream-delta 100    # delta coalescing interval; default = 50
 /qoder-settings web off             # web_search / web_fetch tools; default = on
-/qoder-settings debug on            # verbose diagnostics; default = off
+/qoder-settings debug on            # verbose diagnostics to qoder-debug.log; default = off
 /qoder-settings show
 /qoder-settings reset
 ```
@@ -160,7 +160,7 @@ Every non-credential variable below can also be set persistently from `/qoder-se
 | `QODER_CONTEXT_WINDOW` | Force the context window pi uses for every Qoder model (capped to the largest tier the catalog advertises). |
 | `QODER_CONTEXT_MAX` | `1` restores the old behavior of using the largest advertised context tier (more compacting headroom, more Credits). |
 | `QODER_REPLAY_REASONING` | `none` (default) drops prior thinking from the prompt, `last` keeps only the current tool round, `all` replays everything (qodercli behavior, most Credits). |
-| `QODER_DEBUG` | When set, log diagnostics for best-effort failures (catalog refresh, PAT exchange fallthrough, userinfo lookup). Malformed SSE and token refresh failures are always surfaced as errors. |
+| `QODER_DEBUG` | When set (or `/qoder-settings debug on`), append diagnostics for best-effort failures (catalog refresh, PAT exchange fallthrough, userinfo lookup, run finishing) to `~/.pi/agent/qoder/qoder-debug.log` (bounded to 128 KiB, oldest entries trimmed) instead of printing them in the TUI. Malformed SSE and token refresh failures are always surfaced as errors. |
 | `QODER_WEB_TOOLS` | `0`/`off` disables the `web_search` / `web_fetch` tools for this invocation (default: on). |
 
 ## Web tools

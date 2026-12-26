@@ -1,4 +1,5 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { getQoderDebugLogPath } from "./debug.js";
 import { DELTA_FLUSH_INTERVAL_MS } from "./protocol/delta-coalescer.js";
 import {
   DEFAULT_STREAM_IDLE_TIMEOUT_MS,
@@ -49,6 +50,7 @@ export function describeQoderSettings(settings: QoderSettings): string {
     `Delta interval: ${settings.streamDeltaIntervalMs ?? DELTA_FLUSH_INTERVAL_MS} ms`,
     `Web tools: ${settings.webTools === false ? "off" : "on"}`,
     `Debug logging: ${settings.debug === true ? "on" : "off"}`,
+    `Debug log file: ${getQoderDebugLogPath()}`,
     `Settings file: ${getQoderSettingsPath()}`,
   ].join("\n");
 }

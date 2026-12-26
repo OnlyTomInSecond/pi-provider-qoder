@@ -219,6 +219,7 @@ describe("applySettingsArguments", () => {
     expect(summary).toContain("Replay prior reasoning: last");
     expect(applySettingsArguments("show", {}).message).toContain("Context window: catalog default");
     expect(applySettingsArguments("show", {}).message).toContain("Debug logging: off");
+    expect(applySettingsArguments("show", {}).message).toContain("Debug log file:");
     expect(applySettingsArguments("show", {}).message).toContain("Web tools: on");
     expect(describeQoderSettings({ webTools: false })).toContain("Web tools: off");
     expect(applySettingsArguments("stream-idle default", { streamIdleTimeoutMs: 60000 }).settings).toEqual({});
