@@ -311,14 +311,15 @@ describe("pi request contract", () => {
     expect(requests[1]?.session_id).toBe(requests[0]?.session_id);
     expect(requests[1]?.request_set_id).toBe(requests[0]?.request_set_id);
     const messages = requests[1]?.messages as Array<Record<string, unknown>>;
-    expect(messages.at(-2)).toMatchObject({
+    expect(messages.at(-3)).toMatchObject({
       role: "assistant",
       reasoning_content: "already thought",
     });
-    expect(messages.at(-1)).toMatchObject({
+    expect(messages.at(-2)).toMatchObject({
       role: "user",
       content: expect.stringContaining("Continue the original task"),
     });
+    expect(messages.at(-1)).toMatchObject({ role: "user" });
   });
 
   it("does not retry billable chat POSTs", async () => {

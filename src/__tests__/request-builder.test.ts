@@ -6,7 +6,7 @@ import {
   type SimpleStreamOptions,
   type TranscriptContext,
 } from "@earendil-works/pi-ai";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { type QoderModelEntry, staticModels } from "../catalog.js";
 import { buildQoderChatRequest, isResumeAttempt, QODER_RESUME_ATTEMPT } from "../protocol/request-builder.js";
 import { clearQoderRunRegistry, getQoderRunIdentity } from "../protocol/run-state.js";
@@ -40,6 +40,7 @@ function build(
 }
 
 afterEach(() => {
+  vi.useRealTimers();
   clearQoderRunRegistry();
 });
 
@@ -350,6 +351,21 @@ describe("run identity", () => {
     expect(second.business.stage).toBe("processing");
   });
 });
+describe("request timestamp", () => {
+  it("appends the current UTC time at second precision to the request tail", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-26T22:50:01.987Z"));
+    const request = build();
+    const messages = request.body.messages as Array<{ role: string; content: unknown }>;
+    expect(messages.at(-1)).toMatchObject({
+      role: "user",
+      content: [{ type: "text", text: "Current time (UTC): 2026-12-26T22:50:01Z" }],
+    });
+    // The timestamp is wire-only: chat_context still describes the actual user turn.
+    expect(request.body.chat_context).toMatchObject({ text: "hi" });
+  });
+});
+
 describe("prompt-cache marker", () => {
   it("marks the prompt tail of the outgoing messages", () => {
     // qodercli's lAt() applies the marker right before sending; it never

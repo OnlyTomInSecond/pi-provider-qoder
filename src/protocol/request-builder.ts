@@ -35,6 +35,11 @@ function stableHash(...inputs: string[]): string {
   return crypto.createHash("sha256").update(inputs.join("\0")).digest("hex").slice(0, 16);
 }
 
+/** UTC timestamp with second precision for the per-request tail message. */
+function requestTimeText(now = Date.now()): string {
+  return `Current time (UTC): ${new Date(now).toISOString().slice(0, 19)}Z`;
+}
+
 /**
  * Resolve the bounded prompt-cache key, preserving it across an internal resume.
  *
@@ -286,6 +291,13 @@ export function buildQoderChatRequest(input: QoderChatRequestInput): QoderChatRe
     product: "cli",
   });
   const requestID = crypto.randomUUID();
+  const wireMessages = [
+    ...(systemText ? [{ role: "system", content: systemText }] : []),
+    ...normalizedMessages,
+    // Keep the clock at the very tail (and out of the persisted history) so
+    // long-running tasks know the current time without invalidating the prefix.
+    { role: "user", content: [{ type: "text", text: requestTimeText() }] },
+  ];
 
   const body: Record<string, unknown> = {
     // request_id / chat_record_id are per-request (qodercli sets
@@ -314,9 +326,7 @@ export function buildQoderChatRequest(input: QoderChatRequestInput): QoderChatRe
     // (`{cache_control:{type:"ephemeral"}}`) right before sending, so the server
     // can reuse everything up to the newest turn. A captured 1.1.106 tool round
     // carries it on the last `tool` message.
-    messages: markPromptCacheTail(
-      systemText ? [{ role: "system", content: systemText }, ...normalizedMessages] : normalizedMessages,
-    ),
+    messages: markPromptCacheTail(wireMessages),
     tools: toolsRaw || [],
     parameters,
     chat_context: {
