@@ -112,12 +112,14 @@ pi's `/settings` only edits pi's own settings; extensions expose theirs through 
 /qoder-settings stream-idle 60000   # max gap between chunks; default = 300000
 /qoder-settings stream-delta 100    # delta coalescing interval; default = 50
 /qoder-settings web off             # web_search / web_fetch tools; default = on
+/qoder-settings timestamp off       # UTC time at the request tail; default = on
+/qoder-settings timestamp-gap 10    # tool-round timestamp gap in minutes; default = 10
 /qoder-settings debug on            # verbose diagnostics to qoder-debug.log; default = off
 /qoder-settings show
 /qoder-settings reset
 ```
 
-The menu keeps the three Credit knobs at the top and groups the streaming/diagnostic knobs under **Advanced…**. Every environment variable that is not a credential has a TUI counterpart, so a persistent setup needs no shell exports. Credentials stay out of the file: use `/login` or the PAT environment variables so secrets are not written to plaintext JSON.
+The menu keeps the three Credit knobs at the top and groups the streaming/timestamp/diagnostic knobs under **Advanced…**. Every environment variable that is not a credential has a TUI counterpart, so a persistent setup needs no shell exports. Credentials stay out of the file: use `/login` or the PAT environment variables so secrets are not written to plaintext JSON.
 
 Values persist to `~/.pi/agent/qoder/qoder-settings.json` and apply immediately: the command re-registers the provider so pi picks up the new context window for compaction, and the request builder / stream read the same file per request. Precedence is **environment variable > settings file > plugin default**, so an env var still wins for a one-off invocation:
 
@@ -128,6 +130,8 @@ Values persist to `~/.pi/agent/qoder/qoder-settings.json` and apply immediately:
   "replayReasoning": "none",
   "streamIdleTimeoutMs": 120000,
   "streamDeltaIntervalMs": 50,
+  "requestTimestamp": true,
+  "requestTimeGapMinutes": 10,
   "debug": false
 }
 ```
@@ -162,6 +166,8 @@ Every non-credential variable below can also be set persistently from `/qoder-se
 | `QODER_REPLAY_REASONING` | `none` (default) drops prior thinking from the prompt, `last` keeps only the current tool round, `all` replays everything (qodercli behavior, most Credits). |
 | `QODER_DEBUG` | When set (or `/qoder-settings debug on`), append diagnostics for best-effort failures (catalog refresh, PAT exchange fallthrough, userinfo lookup, run finishing) to `~/.pi/agent/qoder/qoder-debug.log` (bounded to 128 KiB, oldest entries trimmed) instead of printing them in the TUI. Malformed SSE and token refresh failures are always surfaced as errors. |
 | `QODER_WEB_TOOLS` | `0`/`off` disables the `web_search` / `web_fetch` tools for this invocation (default: on). |
+| `QODER_REQUEST_TIMESTAMP` | `0`/`off` disables the UTC time message injected at the request tail (default: on). |
+| `QODER_REQUEST_TIME_GAP_MINUTES` | Minimum gap in minutes before refreshing the timestamp during a tool round (default `10`). |
 
 ## Web tools
 

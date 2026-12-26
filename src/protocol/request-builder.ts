@@ -12,7 +12,13 @@ import {
 } from "@earendil-works/pi-ai";
 import type { QoderIdentity } from "../auth/oauth.js";
 import type { QoderModelEntry } from "../catalog.js";
-import { resolveMaxOutputTokens, resolveReasoningReplay } from "../qoder-settings.js";
+import {
+  DEFAULT_REQUEST_TIME_GAP_MINUTES,
+  resolveMaxOutputTokens,
+  resolveReasoningReplay,
+  resolveRequestTimeGapMinutes,
+  resolveRequestTimestampEnabled,
+} from "../qoder-settings.js";
 import { getQoderSessionType, type QoderMode } from "../region.js";
 import { markPromptCacheTail } from "./cache-control.js";
 import { getQoderRunIdentity } from "./run-state.js";
@@ -35,8 +41,8 @@ function stableHash(...inputs: string[]): string {
   return crypto.createHash("sha256").update(inputs.join("\0")).digest("hex").slice(0, 16);
 }
 
-/** Inject the clock at least this often during a tool round, in addition to user turns. */
-export const REQUEST_TIME_GAP_MS = 10 * 60_000;
+/** Default gap for injecting the clock during a tool round, in addition to user turns. */
+export const REQUEST_TIME_GAP_MS = DEFAULT_REQUEST_TIME_GAP_MINUTES * 60_000;
 
 /** UTC timestamp with second precision for the per-request tail message. */
 function requestTimeText(now: number): string {
@@ -308,12 +314,15 @@ export function buildQoderChatRequest(input: QoderChatRequestInput): QoderChatRe
   const now = Date.now();
   const previousRequestAt = lastRequestAt(context.messages);
   const lastTranscriptRole = context.messages.at(-1)?.role;
+  const requestTimestamp = resolveRequestTimestampEnabled(options?.env);
+  const requestTimeGapMs = resolveRequestTimeGapMinutes(options?.env) * 60_000;
   // Keep the clock at the very tail (and out of the persisted history) so
   // long-running tasks know the current time without invalidating the prefix.
   // User turns always get it; during tool rounds it is refreshed only after a
   // long gap so concurrent tool batches do not add a tiny message every call.
   const injectTime =
-    lastTranscriptRole === "user" || previousRequestAt === undefined || now - previousRequestAt >= REQUEST_TIME_GAP_MS;
+    requestTimestamp &&
+    (lastTranscriptRole === "user" || previousRequestAt === undefined || now - previousRequestAt >= requestTimeGapMs);
   const wireMessages = [
     ...(systemText ? [{ role: "system", content: systemText }] : []),
     ...normalizedMessages,

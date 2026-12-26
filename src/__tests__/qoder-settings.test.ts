@@ -12,6 +12,8 @@ import {
   resolveMaxOutputTokens,
   resolvePreferMaxContext,
   resolveReasoningReplay,
+  resolveRequestTimeGapMinutes,
+  resolveRequestTimestampEnabled,
   resolveStreamDeltaIntervalMs,
   resolveStreamIdleTimeoutMs,
   resolveWebToolsEnabled,
@@ -34,6 +36,8 @@ describe("normalizeQoderSettings", () => {
         replayReasoning: "last",
         streamIdleTimeoutMs: 60000,
         streamDeltaIntervalMs: 0,
+        requestTimestamp: false,
+        requestTimeGapMinutes: 5,
         debug: true,
       }),
     ).toEqual({
@@ -43,6 +47,8 @@ describe("normalizeQoderSettings", () => {
       replayReasoning: "last",
       streamIdleTimeoutMs: 60000,
       streamDeltaIntervalMs: 0,
+      requestTimestamp: false,
+      requestTimeGapMinutes: 5,
       debug: true,
     });
   });
@@ -60,6 +66,8 @@ describe("normalizeQoderSettings", () => {
         replayReasoning: "sometimes",
         streamIdleTimeoutMs: 0,
         streamDeltaIntervalMs: -1,
+        requestTimestamp: "yes",
+        requestTimeGapMinutes: -1,
         debug: "yes",
         extra: "ignored",
       }),
@@ -97,6 +105,8 @@ describe("resolvers", () => {
     expect(resolveFirstPayloadTimeoutMs()).toBe(120000);
     expect(resolveStreamIdleTimeoutMs()).toBe(300000);
     expect(resolveStreamDeltaIntervalMs()).toBe(50);
+    expect(resolveRequestTimestampEnabled()).toBe(true);
+    expect(resolveRequestTimeGapMinutes()).toBe(10);
     expect(resolveDebugEnabled()).toBe(false);
   });
 
@@ -110,9 +120,17 @@ describe("resolvers", () => {
   });
 
   it("reads the advanced settings", () => {
-    writeQoderSettings({ streamIdleTimeoutMs: 60000, streamDeltaIntervalMs: 0, debug: true });
+    writeQoderSettings({
+      streamIdleTimeoutMs: 60000,
+      streamDeltaIntervalMs: 0,
+      requestTimestamp: false,
+      requestTimeGapMinutes: 5,
+      debug: true,
+    });
     expect(resolveStreamIdleTimeoutMs()).toBe(60000);
     expect(resolveStreamDeltaIntervalMs()).toBe(0);
+    expect(resolveRequestTimestampEnabled()).toBe(false);
+    expect(resolveRequestTimeGapMinutes()).toBe(5);
     expect(resolveDebugEnabled()).toBe(true);
   });
 
@@ -135,6 +153,8 @@ describe("resolvers", () => {
     expect(resolveReasoningReplay({ QODER_REPLAY_REASONING: "all" })).toBe("all");
     expect(resolveStreamIdleTimeoutMs({ QODER_STREAM_IDLE_TIMEOUT_MS: "30000" })).toBe(30000);
     expect(resolveStreamDeltaIntervalMs({ QODER_STREAM_DELTA_INTERVAL_MS: "0" })).toBe(0);
+    expect(resolveRequestTimestampEnabled({ QODER_REQUEST_TIMESTAMP: "off" })).toBe(false);
+    expect(resolveRequestTimeGapMinutes({ QODER_REQUEST_TIME_GAP_MINUTES: "30" })).toBe(30);
     expect(resolveDebugEnabled({ QODER_DEBUG: "1" })).toBe(true);
   });
 
@@ -145,6 +165,8 @@ describe("resolvers", () => {
     expect(resolveContextWindowOverride({ QODER_CONTEXT_WINDOW: "-5" })).toBeUndefined();
     expect(resolveStreamIdleTimeoutMs({ QODER_STREAM_IDLE_TIMEOUT_MS: "0" })).toBe(300000);
     expect(resolveStreamDeltaIntervalMs({ QODER_STREAM_DELTA_INTERVAL_MS: "999999" })).toBe(50);
+    expect(resolveRequestTimeGapMinutes({ QODER_REQUEST_TIME_GAP_MINUTES: "-1" })).toBe(10);
+    expect(resolveRequestTimeGapMinutes({ QODER_REQUEST_TIME_GAP_MINUTES: "1.5" })).toBe(10);
   });
 
   it("applies the persisted context window on top of a catalog entry", () => {
@@ -182,6 +204,8 @@ describe("applySettingsArguments", () => {
     expect(applySettingsArguments("stream-delta 0", {}).settings).toEqual({ streamDeltaIntervalMs: 0 });
     expect(applySettingsArguments("debug on", {}).settings).toEqual({ debug: true });
     expect(applySettingsArguments("web off", {}).settings).toEqual({ webTools: false });
+    expect(applySettingsArguments("timestamp off", {}).settings).toEqual({ requestTimestamp: false });
+    expect(applySettingsArguments("timestamp-gap 30", {}).settings).toEqual({ requestTimeGapMinutes: 30 });
     expect(applySettingsArguments("reset", { maxOutputTokens: 65536 })).toEqual({
       settings: {},
       message: "Qoder settings reset to defaults.",
@@ -203,6 +227,8 @@ describe("applySettingsArguments", () => {
       "stream-delta -1",
       "debug maybe",
       "web maybe",
+      "timestamp maybe",
+      "timestamp-gap -1",
       "wat",
     ]) {
       const result = applySettingsArguments(args, {});
@@ -222,7 +248,16 @@ describe("applySettingsArguments", () => {
     expect(applySettingsArguments("show", {}).message).toContain("Debug log file:");
     expect(applySettingsArguments("show", {}).message).toContain("Web tools: on");
     expect(describeQoderSettings({ webTools: false })).toContain("Web tools: off");
+    expect(applySettingsArguments("show", {}).message).toContain("Request timestamp: on");
+    expect(applySettingsArguments("show", {}).message).toContain("Timestamp tool-round gap: 10 min");
+    expect(describeQoderSettings({ requestTimestamp: false, requestTimeGapMinutes: 5 })).toContain(
+      "Request timestamp: off",
+    );
+    expect(describeQoderSettings({ requestTimestamp: false, requestTimeGapMinutes: 5 })).toContain(
+      "Timestamp tool-round gap: 5 min",
+    );
     expect(applySettingsArguments("stream-idle default", { streamIdleTimeoutMs: 60000 }).settings).toEqual({});
     expect(applySettingsArguments("stream-delta default", { streamDeltaIntervalMs: 100 }).settings).toEqual({});
+    expect(applySettingsArguments("timestamp-gap default", { requestTimeGapMinutes: 30 }).settings).toEqual({});
   });
 });

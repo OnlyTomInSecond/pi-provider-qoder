@@ -44,6 +44,13 @@ export interface QoderSettings {
    * which is the default: they cost no Credits until the model calls them.
    */
   webTools?: boolean;
+  /**
+   * Inject the current UTC time at the request tail. Absent means enabled.
+   * User turns always get it; during tool rounds it refreshes after the gap.
+   */
+  requestTimestamp?: boolean;
+  /** Minutes between tool-round timestamp refreshes. Defaults to 10. */
+  requestTimeGapMinutes?: number;
   /** Verbose diagnostics for best-effort failures. */
   debug?: boolean;
 }
@@ -62,9 +69,13 @@ export const DEFAULT_FIRST_PAYLOAD_TIMEOUT_MS = 120_000;
  */
 export const DEFAULT_STREAM_IDLE_TIMEOUT_MS = 300_000;
 
+/** Default gap between tool-round request-time refreshes, in minutes. */
+export const DEFAULT_REQUEST_TIME_GAP_MINUTES = 10;
+
 /** Upper bound for user-supplied timeouts, so a typo cannot hang a session. */
 const MAX_STREAM_TIMEOUT_MS = 3_600_000;
 const MAX_STREAM_DELTA_MS = 60_000;
+const MAX_REQUEST_TIME_GAP_MINUTES = 1440;
 
 /** Upstream maximum output length (Aliyun Model Studio documents 131072). */
 export const MAX_OUTPUT_TOKENS_LIMIT = 131072;
@@ -119,6 +130,9 @@ export function normalizeQoderSettings(raw: unknown): QoderSettings {
   const streamDeltaIntervalMs = nonNegativeInteger(value.streamDeltaIntervalMs, MAX_STREAM_DELTA_MS);
   if (streamDeltaIntervalMs !== undefined) settings.streamDeltaIntervalMs = streamDeltaIntervalMs;
   if (typeof value.webTools === "boolean") settings.webTools = value.webTools;
+  if (typeof value.requestTimestamp === "boolean") settings.requestTimestamp = value.requestTimestamp;
+  const requestTimeGapMinutes = nonNegativeInteger(value.requestTimeGapMinutes, MAX_REQUEST_TIME_GAP_MINUTES);
+  if (requestTimeGapMinutes !== undefined) settings.requestTimeGapMinutes = requestTimeGapMinutes;
   if (typeof value.debug === "boolean") settings.debug = value.debug;
   return settings;
 }
@@ -256,6 +270,29 @@ export function resolveDebugEnabled(env?: Readonly<Record<string, string | undef
   const raw = env?.QODER_DEBUG ?? process.env.QODER_DEBUG;
   if (raw !== undefined && raw.trim() !== "" && raw.trim().toLowerCase() !== "0") return true;
   return readQoderSettings().debug === true;
+}
+
+/**
+ * Request-tail timestamp: `QODER_REQUEST_TIMESTAMP` or the settings file can
+ * disable it. Enabled by default; user turns always include it unless off.
+ */
+export function resolveRequestTimestampEnabled(env?: Readonly<Record<string, string | undefined>>): boolean {
+  const raw = (env?.QODER_REQUEST_TIMESTAMP ?? process.env.QODER_REQUEST_TIMESTAMP)?.trim().toLowerCase();
+  if (raw === "0" || raw === "false" || raw === "off" || raw === "no") return false;
+  if (raw === "1" || raw === "true" || raw === "on" || raw === "yes") return true;
+  return readQoderSettings().requestTimestamp !== false;
+}
+
+/** Tool-round timestamp gap in minutes: env > settings file > 10 minutes. */
+export function resolveRequestTimeGapMinutes(env?: Readonly<Record<string, string | undefined>>): number {
+  const fromEnv = readNumericOption(
+    "QODER_REQUEST_TIME_GAP_MINUTES",
+    env,
+    Number.NaN,
+    (value) => Number.isFinite(value) && Number.isInteger(value) && value >= 0 && value <= MAX_REQUEST_TIME_GAP_MINUTES,
+  );
+  if (Number.isFinite(fromEnv)) return fromEnv;
+  return readQoderSettings().requestTimeGapMinutes ?? DEFAULT_REQUEST_TIME_GAP_MINUTES;
 }
 
 /**

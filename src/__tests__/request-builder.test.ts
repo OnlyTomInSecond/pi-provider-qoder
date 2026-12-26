@@ -15,6 +15,7 @@ import {
   REQUEST_TIME_GAP_MS,
 } from "../protocol/request-builder.js";
 import { clearQoderRunRegistry, getQoderRunIdentity } from "../protocol/run-state.js";
+import { clearQoderSettingsCache, writeQoderSettings } from "../qoder-settings.js";
 
 const lite = staticModels.find((model) => model.id === "Lite") as Model<Api>;
 const ultimate = staticModels.find((model) => model.id === "Ultimate") as Model<Api>;
@@ -47,6 +48,8 @@ function build(
 afterEach(() => {
   vi.useRealTimers();
   clearQoderRunRegistry();
+  clearQoderSettingsCache();
+  writeQoderSettings({});
 });
 
 describe("buildQoderChatRequest", () => {
@@ -412,6 +415,32 @@ describe("request timestamp", () => {
       role: "user",
       content: [{ type: "text", text: "Current time (UTC): 2026-12-26T22:50:01Z" }],
     });
+  });
+
+  it("skips the timestamp when disabled by settings or env", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-26T22:50:01.000Z"));
+    const disabled = build({ env: { QODER_REQUEST_TIMESTAMP: "off" } });
+    expect(JSON.stringify(disabled.body.messages)).not.toContain("Current time (UTC)");
+
+    writeQoderSettings({ requestTimestamp: false });
+    const stored = build();
+    expect(JSON.stringify(stored.body.messages)).not.toContain("Current time (UTC)");
+    writeQoderSettings({});
+  });
+
+  it("uses the configured tool-round gap", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-26T22:50:01.000Z"));
+    const requestTime = Date.now();
+    const context = toolRoundContext(requestTime - 60_000, requestTime - 3 * 60_000);
+    // Default gap: 3 minutes is not enough, so no timestamp.
+    const def = build(undefined, lite, { key: "lite" }, context);
+    expect(JSON.stringify(def.body.messages)).not.toContain("Current time (UTC)");
+    // A 2-minute gap refreshes it.
+    const custom = build({ env: { QODER_REQUEST_TIME_GAP_MINUTES: "2" } }, lite, { key: "lite" }, context);
+    const messages = custom.body.messages as Array<{ role: string; content: unknown }>;
+    expect(messages.at(-1)).toMatchObject({ role: "user" });
   });
 });
 

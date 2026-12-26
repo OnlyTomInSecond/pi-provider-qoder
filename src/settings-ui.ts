@@ -2,6 +2,7 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import { getQoderDebugLogPath } from "./debug.js";
 import { DELTA_FLUSH_INTERVAL_MS } from "./protocol/delta-coalescer.js";
 import {
+  DEFAULT_REQUEST_TIME_GAP_MINUTES,
   DEFAULT_STREAM_IDLE_TIMEOUT_MS,
   getQoderSettingsPath,
   MAX_OUTPUT_TOKENS_LIMIT,
@@ -27,6 +28,7 @@ const CONTEXT_PRESETS = [200_000, 400_000, 1_000_000] as const;
 const OUTPUT_PRESETS = [DEFAULT_OUTPUT_TOKENS, 65_536, MAX_OUTPUT_TOKENS_LIMIT] as const;
 const STREAM_IDLE_PRESETS = [DEFAULT_STREAM_IDLE_TIMEOUT_MS, 60_000, 300_000] as const;
 const STREAM_DELTA_PRESETS = [DELTA_FLUSH_INTERVAL_MS, 0, 100, 250] as const;
+const REQUEST_TIME_GAP_PRESETS = [DEFAULT_REQUEST_TIME_GAP_MINUTES, 0, 5, 30, 60] as const;
 
 const REASONING_LABELS: Record<ReasoningReplay, string> = {
   none: "none — cheapest, drops prior thinking",
@@ -49,6 +51,8 @@ export function describeQoderSettings(settings: QoderSettings): string {
     `Stream idle timeout: ${settings.streamIdleTimeoutMs ?? DEFAULT_STREAM_IDLE_TIMEOUT_MS} ms`,
     `Delta interval: ${settings.streamDeltaIntervalMs ?? DELTA_FLUSH_INTERVAL_MS} ms`,
     `Web tools: ${settings.webTools === false ? "off" : "on"}`,
+    `Request timestamp: ${settings.requestTimestamp === false ? "off" : "on"}`,
+    `Timestamp tool-round gap: ${settings.requestTimeGapMinutes ?? DEFAULT_REQUEST_TIME_GAP_MINUTES} min`,
     `Debug logging: ${settings.debug === true ? "on" : "off"}`,
     `Debug log file: ${getQoderDebugLogPath()}`,
     `Settings file: ${getQoderSettingsPath()}`,
@@ -59,6 +63,12 @@ function positiveInteger(text: string | undefined): number | undefined {
   if (text === undefined) return undefined;
   const value = Number(text.trim());
   return Number.isInteger(value) && value > 0 ? value : undefined;
+}
+
+function nonNegativeInteger(text: string | undefined): number | undefined {
+  if (text === undefined) return undefined;
+  const value = Number(text.trim());
+  return Number.isInteger(value) && value >= 0 ? value : undefined;
 }
 
 export interface SettingsArgumentResult {
@@ -154,6 +164,25 @@ export function applySettingsArguments(args: string, current: QoderSettings): Se
     return { settings: { ...next, webTools: value === "on" }, message: "" };
   }
 
+  if (key === "timestamp") {
+    if (value !== "on" && value !== "off") {
+      return { error: true, message: "Usage: /qoder-settings timestamp <on|off>" };
+    }
+    return { settings: { ...next, requestTimestamp: value === "on" }, message: "" };
+  }
+
+  if (key === "timestamp-gap") {
+    if (value === "default") {
+      delete next.requestTimeGapMinutes;
+      return { settings: next, message: "" };
+    }
+    const gap = nonNegativeInteger(rawValue);
+    if (gap === undefined || gap > 1440) {
+      return { error: true, message: "Usage: /qoder-settings timestamp-gap <0..1440|default>" };
+    }
+    return { settings: { ...next, requestTimeGapMinutes: gap }, message: "" };
+  }
+
   return {
     error: true,
     message: [
@@ -164,6 +193,8 @@ export function applySettingsArguments(args: string, current: QoderSettings): Se
       "  stream-idle <ms|default>       stream idle timeout",
       "  stream-delta <ms|default>      delta coalescing interval",
       "  web <on|off>                   Qoder web_search / web_fetch tools",
+      "  timestamp <on|off>             inject UTC time at request tail",
+      "  timestamp-gap <minutes|default> tool-round refresh gap (default 10)",
       "  debug <on|off>                 verbose diagnostics",
       "Without arguments the interactive menu opens.",
     ].join("\n"),
@@ -302,18 +333,53 @@ export function registerQoderSettingsUi(pi: ExtensionAPI, apply: () => void): vo
     persist({ ...current, streamDeltaIntervalMs: interval }, ctx);
   }
 
+  async function editRequestTimeGap(ctx: ExtensionContext): Promise<void> {
+    const current = readQoderSettings();
+    const labels = [
+      ...REQUEST_TIME_GAP_PRESETS.map(
+        (minutes) =>
+          `${minutes}${minutes === (current.requestTimeGapMinutes ?? DEFAULT_REQUEST_TIME_GAP_MINUTES) ? " (current)" : ""}`,
+      ),
+      "Custom…",
+    ];
+    const choice = await ctx.ui.select("Timestamp tool-round refresh gap (minutes)", labels);
+    if (!choice) return;
+    let minutes: number | undefined;
+    if (choice === "Custom…") {
+      minutes = nonNegativeInteger(
+        await ctx.ui.input(
+          "Timestamp tool-round refresh gap (minutes, 0..1440):",
+          String(DEFAULT_REQUEST_TIME_GAP_MINUTES),
+        ),
+      );
+      if (minutes === undefined || minutes > 1440) {
+        ctx.ui.notify("Timestamp gap must be an integer between 0 and 1440 minutes.", "warning");
+        return;
+      }
+    } else {
+      minutes = Number(choice.split(" ")[0]);
+    }
+    if (minutes === undefined || !Number.isInteger(minutes) || minutes < 0) return;
+    persist({ ...current, requestTimeGapMinutes: minutes }, ctx);
+  }
+
   async function editAdvanced(ctx: ExtensionContext): Promise<void> {
     for (;;) {
       const current = readQoderSettings();
       const choice = await ctx.ui.select("Qoder advanced options", [
         `Stream idle timeout: ${current.streamIdleTimeoutMs ?? DEFAULT_STREAM_IDLE_TIMEOUT_MS} ms`,
         `Delta interval: ${current.streamDeltaIntervalMs ?? DELTA_FLUSH_INTERVAL_MS} ms`,
+        `Request timestamp: ${current.requestTimestamp === false ? "off" : "on"}`,
+        `Timestamp tool-round gap: ${current.requestTimeGapMinutes ?? DEFAULT_REQUEST_TIME_GAP_MINUTES} min`,
         `Debug logging: ${current.debug === true ? "on" : "off"}`,
         "Back",
       ]);
       if (!choice || choice === "Back") return;
       if (choice.startsWith("Stream idle timeout")) await editStreamIdle(ctx);
       else if (choice.startsWith("Delta interval")) await editStreamDelta(ctx);
+      else if (choice.startsWith("Request timestamp"))
+        persist({ ...readQoderSettings(), requestTimestamp: current.requestTimestamp === false }, ctx);
+      else if (choice.startsWith("Timestamp tool-round gap")) await editRequestTimeGap(ctx);
       else if (choice.startsWith("Debug logging"))
         persist({ ...readQoderSettings(), debug: current.debug !== true }, ctx);
     }

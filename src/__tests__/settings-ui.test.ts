@@ -123,6 +123,20 @@ describe("registerQoderSettingsUi", () => {
     expect(readQoderSettings()).toEqual({ webTools: true });
   });
 
+  it("toggles request timestamps from the advanced menu", async () => {
+    const fake = harness(["Advanced…", "Request timestamp: on", "Back", "Done"]);
+    registerQoderSettingsUi(fake.pi, () => {});
+    await fake.handler("", fake.ctx);
+    expect(readQoderSettings()).toEqual({ requestTimestamp: false });
+  });
+
+  it("sets the timestamp tool-round gap from the advanced menu", async () => {
+    const fake = harness(["Advanced…", "Timestamp tool-round gap: 10 min", "30", "Back", "Done"]);
+    registerQoderSettingsUi(fake.pi, () => {});
+    await fake.handler("", fake.ctx);
+    expect(readQoderSettings()).toEqual({ requestTimeGapMinutes: 30 });
+  });
+
   it("toggles debug logging from the advanced menu", async () => {
     const fake = harness(["Advanced…", "Debug logging: off", "Back", "Done"]);
     registerQoderSettingsUi(fake.pi, () => {});
@@ -143,13 +157,17 @@ describe("registerQoderSettingsUi", () => {
     registerQoderSettingsUi(fake.pi, apply);
     await fake.handler("stream-idle 60000", fake.ctx);
     await fake.handler("stream-delta 0", fake.ctx);
+    await fake.handler("timestamp off", fake.ctx);
+    await fake.handler("timestamp-gap 5", fake.ctx);
     await fake.handler("debug on", fake.ctx);
     expect(readQoderSettings()).toEqual({
       streamIdleTimeoutMs: 60000,
       streamDeltaIntervalMs: 0,
+      requestTimestamp: false,
+      requestTimeGapMinutes: 5,
       debug: true,
     });
-    expect(apply).toHaveBeenCalledTimes(3);
+    expect(apply).toHaveBeenCalledTimes(5);
   });
 
   it("resets everything and prints a summary without a UI", async () => {
