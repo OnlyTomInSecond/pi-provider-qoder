@@ -58,22 +58,20 @@ export interface QoderRequestOptions {
   fetch?: typeof fetch;
 }
 
-export function fetchQoderJson<T>(url: string, init: RequestInit = {}, options: QoderRequestOptions = {}): Promise<T> {
+function withQoderResponse<T>(
+  url: string,
+  init: RequestInit,
+  options: QoderRequestOptions,
+  read: (response: Response, signal: AbortSignal) => Promise<T>,
+): Promise<T> {
   return withRequestTimeout(
     async (signal) => {
       const response = await fetchWithRetry(url, init, { ...options, signal });
       try {
         if (!response.ok) throw new QoderHttpError(response.status);
-        // Prefer readResponseText (bounded even for transports that ignore
-        // AbortSignal), but fall back to response.json() for injected fetch
-        // implementations that only expose a duck-typed JSON response.
-        const data = (
-          response.body
-            ? JSON.parse(await readResponseText(response, signal))
-            : await withAbort(response.json(), signal)
-        ) as T;
+        const value = await read(response, signal);
         signal.throwIfAborted();
-        return data;
+        return value;
       } finally {
         // Also release non-OK and stalled bodies for injected transports.
         void response.body?.cancel().catch(() => {});
@@ -82,4 +80,30 @@ export function fetchQoderJson<T>(url: string, init: RequestInit = {}, options: 
     options.signal ?? init.signal ?? undefined,
     options.timeoutMs,
   );
+}
+
+export function fetchQoderJson<T>(url: string, init: RequestInit = {}, options: QoderRequestOptions = {}): Promise<T> {
+  return withQoderResponse(url, init, options, async (response, signal) => {
+    // Prefer readResponseText (bounded even for transports that ignore
+    // AbortSignal), but fall back to response.json() for injected fetch
+    // implementations that only expose a duck-typed JSON response.
+    return (
+      response.body ? JSON.parse(await readResponseText(response, signal)) : await withAbort(response.json(), signal)
+    ) as T;
+  });
+}
+
+/**
+ * Fetch a Qoder endpoint whose 2xx body is plain text (e.g. `business.finish`
+ * answers the literal `success`, not JSON). Validates the HTTP status and
+ * consumes the bounded body so the connection is released.
+ */
+export function fetchQoderText(
+  url: string,
+  init: RequestInit = {},
+  options: QoderRequestOptions = {},
+): Promise<string> {
+  return withQoderResponse(url, init, options, async (response, signal) => {
+    return response.body ? readResponseText(response, signal) : withAbort(response.text(), signal);
+  });
 }

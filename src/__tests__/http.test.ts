@@ -4,7 +4,7 @@ import { refreshQoderTokenForMode } from "../auth/oauth.js";
 import { exchangeJobToken, fetchUserInfo } from "../auth/pat.js";
 import { fetchQoderUsageForMode } from "../auth/usage.js";
 import { updateQoderModelsCache } from "../catalog.js";
-import { fetchQoderJson, withRequestTimeout } from "../http.js";
+import { fetchQoderJson, fetchQoderText, withRequestTimeout } from "../http.js";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -154,5 +154,23 @@ describe("request deadlines and cancellation", () => {
       vi.fn(async () => new Response("{}")),
     );
     await expect(refreshQoderTokenForMode(credentials, "global")).rejects.toThrow("no access token");
+  });
+});
+
+describe("fetchQoderText", () => {
+  it("accepts a plain-text success body such as business.finish's reply", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response("success", { status: 200 })),
+    );
+    await expect(fetchQoderText("https://example.test/finish", { method: "POST" })).resolves.toBe("success");
+  });
+
+  it("still rejects a non-OK response", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response("nope", { status: 403 })),
+    );
+    await expect(fetchQoderText("https://example.test/finish", { method: "POST" })).rejects.toThrow("HTTP 403");
   });
 });

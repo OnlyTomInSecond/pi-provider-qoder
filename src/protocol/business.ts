@@ -1,7 +1,7 @@
 import type { QoderIdentity } from "../auth/oauth.js";
 import { buildAuthHeaders } from "../cosy.js";
 import { debugLog } from "../debug.js";
-import { fetchQoderJson } from "../http.js";
+import { fetchQoderText } from "../http.js";
 import { getQoderBaseUrl, type QoderMode } from "../region.js";
 import { qoderEncodeBody } from "./encoding.js";
 import type { QoderRunBusiness, QoderRunTerminalStage } from "./run-state.js";
@@ -67,7 +67,7 @@ export async function finishQoderRun(
       email: identity.email,
       machineID: identity.machineID,
     });
-    await fetchQoderJson(
+    await fetchQoderText(
       url,
       {
         method: "POST",
