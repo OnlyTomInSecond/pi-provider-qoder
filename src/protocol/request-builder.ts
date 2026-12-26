@@ -35,9 +35,23 @@ function stableHash(...inputs: string[]): string {
   return crypto.createHash("sha256").update(inputs.join("\0")).digest("hex").slice(0, 16);
 }
 
+/** Inject the clock at least this often during a tool round, in addition to user turns. */
+export const REQUEST_TIME_GAP_MS = 10 * 60_000;
+
 /** UTC timestamp with second precision for the per-request tail message. */
-function requestTimeText(now = Date.now()): string {
+function requestTimeText(now: number): string {
   return `Current time (UTC): ${new Date(now).toISOString().slice(0, 19)}Z`;
+}
+
+/** Start time of the latest assistant request in the transcript, if any. */
+function lastRequestAt(messages: TranscriptContext["messages"]): number | undefined {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const message = messages[i] as { role?: string; timestamp?: number };
+    if (message.role === "assistant" && typeof message.timestamp === "number" && message.timestamp > 0) {
+      return message.timestamp;
+    }
+  }
+  return undefined;
 }
 
 /**
@@ -291,12 +305,19 @@ export function buildQoderChatRequest(input: QoderChatRequestInput): QoderChatRe
     product: "cli",
   });
   const requestID = crypto.randomUUID();
+  const now = Date.now();
+  const previousRequestAt = lastRequestAt(context.messages);
+  const lastTranscriptRole = context.messages.at(-1)?.role;
+  // Keep the clock at the very tail (and out of the persisted history) so
+  // long-running tasks know the current time without invalidating the prefix.
+  // User turns always get it; during tool rounds it is refreshed only after a
+  // long gap so concurrent tool batches do not add a tiny message every call.
+  const injectTime =
+    lastTranscriptRole === "user" || previousRequestAt === undefined || now - previousRequestAt >= REQUEST_TIME_GAP_MS;
   const wireMessages = [
     ...(systemText ? [{ role: "system", content: systemText }] : []),
     ...normalizedMessages,
-    // Keep the clock at the very tail (and out of the persisted history) so
-    // long-running tasks know the current time without invalidating the prefix.
-    { role: "user", content: [{ type: "text", text: requestTimeText() }] },
+    ...(injectTime ? [{ role: "user", content: [{ type: "text", text: requestTimeText(now) }] }] : []),
   ];
 
   const body: Record<string, unknown> = {

@@ -8,7 +8,12 @@ import {
 } from "@earendil-works/pi-ai";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { type QoderModelEntry, staticModels } from "../catalog.js";
-import { buildQoderChatRequest, isResumeAttempt, QODER_RESUME_ATTEMPT } from "../protocol/request-builder.js";
+import {
+  buildQoderChatRequest,
+  isResumeAttempt,
+  QODER_RESUME_ATTEMPT,
+  REQUEST_TIME_GAP_MS,
+} from "../protocol/request-builder.js";
 import { clearQoderRunRegistry, getQoderRunIdentity } from "../protocol/run-state.js";
 
 const lite = staticModels.find((model) => model.id === "Lite") as Model<Api>;
@@ -352,7 +357,24 @@ describe("run identity", () => {
   });
 });
 describe("request timestamp", () => {
-  it("appends the current UTC time at second precision to the request tail", () => {
+  function toolRoundContext(lastToolTimestamp: number, assistantTimestamp: number): TranscriptContext {
+    return normalizeContext({
+      systemPrompt: "",
+      messages: [
+        { role: "user", content: "go", timestamp: assistantTimestamp - 1000 },
+        {
+          role: "assistant",
+          content: [{ type: "toolCall", id: "call_1", name: "bash", arguments: {} }],
+          timestamp: assistantTimestamp,
+          stopReason: "toolUse",
+        },
+        { role: "toolResult", toolCallId: "call_1", toolName: "bash", content: [], timestamp: lastToolTimestamp },
+      ],
+      tools: [],
+    } as unknown as Context);
+  }
+
+  it("appends the current UTC time at second precision after a user message", () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-12-26T22:50:01.987Z"));
     const request = build();
@@ -363,6 +385,33 @@ describe("request timestamp", () => {
     });
     // The timestamp is wire-only: chat_context still describes the actual user turn.
     expect(request.body.chat_context).toMatchObject({ text: "hi" });
+  });
+
+  it("skips the timestamp during a tool round within the refresh interval", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-26T22:50:01.000Z"));
+    const requestTime = Date.now();
+    const context = toolRoundContext(requestTime - 1000, requestTime - 30_000);
+    const request = build(undefined, lite, { key: "lite" }, context);
+    const messages = request.body.messages as Array<{ role: string; content: unknown }>;
+    expect(messages.at(-1)).toMatchObject({ role: "tool" });
+    expect(JSON.stringify(request.body.messages)).not.toContain("Current time (UTC)");
+  });
+
+  it("refreshes the timestamp during a tool round after the refresh interval", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-26T22:50:01.000Z"));
+    const requestTime = Date.now();
+    const context = toolRoundContext(
+      requestTime - REQUEST_TIME_GAP_MS + 1000,
+      requestTime - REQUEST_TIME_GAP_MS - 1000,
+    );
+    const request = build(undefined, lite, { key: "lite" }, context);
+    const messages = request.body.messages as Array<{ role: string; content: unknown }>;
+    expect(messages.at(-1)).toMatchObject({
+      role: "user",
+      content: [{ type: "text", text: "Current time (UTC): 2026-12-26T22:50:01Z" }],
+    });
   });
 });
 
