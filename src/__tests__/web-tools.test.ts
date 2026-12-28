@@ -45,6 +45,10 @@ describe("parseWebSearchHits", () => {
       "Search failed: code 20001, quota",
     );
   });
+
+  it("treats the backend's empty-result code 200 as no hits", () => {
+    expect(parseWebSearchHits({ errorCode: 200, requestId: "r2", pageItems: [] })).toEqual([]);
+  });
 });
 
 describe("formatWebSearch", () => {

@@ -132,11 +132,19 @@ async function postCenter<T>(
   );
 }
 
+/**
+ * The search backend reports "the query matched nothing" as `errorCode: 200`
+ * with an empty `pageItems` list (observed live for narrow quoted queries);
+ * that is an HTTP-success empty result, not a failure. Real errors use codes
+ * like 20001 (quota) and carry an `errorMsg`.
+ */
+const SEARCH_EMPTY_RESULT_CODE = 200;
+
 export function parseWebSearchHits(value: unknown): QoderWebSearchHit[] {
   const response = asObject(value);
   if (!response) throw new Error("WebSearch returned an unusable response.");
   const errorCode = response.errorCode;
-  if (typeof errorCode === "number" && errorCode !== 0) {
+  if (typeof errorCode === "number" && errorCode !== 0 && errorCode !== SEARCH_EMPTY_RESULT_CODE) {
     throw new Error(`Search failed: code ${errorCode}, ${asString(response.errorMsg)}`);
   }
   const items = Array.isArray(response.pageItems) ? response.pageItems : [];
