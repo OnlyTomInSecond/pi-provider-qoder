@@ -406,6 +406,7 @@ describe("streamQoder", () => {
         expect(events.filter((event) => event.type.endsWith("_delta"))).toHaveLength(1);
         expect(events.some((event) => event.type === "done")).toBe(false);
         controller.enqueue(new TextEncoder().encode(DONE_SSE + FINISH_SSE));
+        controller.close();
         await task;
         expect(vi.getTimerCount()).toBe(0);
       } finally {
@@ -423,6 +424,8 @@ describe("streamQoder", () => {
       const events = await consume(streamQoder(makeModel(), makeContext(), { apiKey: "fake" }));
       expect(events.at(-1)?.type).toBe(ending);
       expect(events.filter((event) => event.type === "text_delta")).toHaveLength(1);
+      // Let the detached BUSINESS_FINISH request settle before counting timers.
+      await vi.advanceTimersByTimeAsync(0);
       expect(vi.getTimerCount()).toBe(0);
     } finally {
       vi.useRealTimers();
@@ -883,11 +886,7 @@ describe("streamQoder", () => {
     expect(msg.content.find((c) => c.type === "toolCall")).toBeUndefined();
     expect(msg.stopReason).toBe("stop");
   });
-  it("finishes when the gateway sends [DONE] but keeps the body open", async () => {
-    // Qoder's gateway does not always close the HTTP body after the sentinel.
-    // The read loop used to keep awaiting reader.read() until the socket went
-    // away, so a fully streamed reply never produced a done event and the
-    // agent appeared to hang with no error.
+  it("reads to the body's EOF after [DONE] so the connection closes cleanly", async () => {
     const sse =
       sseEnvelope(chunk({ content: "OK", role: "assistant" })) +
       sseEnvelope(finishChunk("stop")) +
@@ -897,7 +896,7 @@ describe("streamQoder", () => {
     const body = new ReadableStream<Uint8Array>({
       start(controller) {
         controller.enqueue(new TextEncoder().encode(sse));
-        // Deliberately never call controller.close().
+        controller.close();
       },
       cancel() {
         cancelled = true;
@@ -907,25 +906,27 @@ describe("streamQoder", () => {
       async () => new Response(body, { status: 200, headers: { "content-type": "text/event-stream" } }),
     ) as unknown as typeof fetch;
 
-    const stream = streamQoder(makeModel(), makeContext(), { apiKey: "fake" });
-    const events = await consume(stream);
+    const events = await consume(streamQoder(makeModel(), makeContext(), { apiKey: "fake" }));
 
     const done = events.find((e) => e.type === "done");
-    expect(done, "expected a done event even though the body stayed open").toBeDefined();
+    expect(done).toBeDefined();
     const msg = (done as { message: AssistantMessage }).message;
     expect(msg.stopReason).toBe("stop");
     const text = msg.content.find((c) => c.type === "text");
     expect(text && "text" in text ? text.text : "").toBe("OK");
-    // The reader is released rather than left holding the connection.
-    expect(cancelled).toBe(true);
+    expect(cancelled).toBe(false);
   });
 
-  it("cancels the body when the closing finish frame never arrives", async () => {
+  it("cancels the body when the gateway holds it open after [DONE]", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
     try {
+      let cancelled = false;
       const body = new ReadableStream<Uint8Array>({
         start(controller) {
           controller.enqueue(new TextEncoder().encode(sseEnvelope(chunk({ content: "OK" })) + DONE_SSE));
+        },
+        cancel() {
+          cancelled = true;
         },
       });
       globalThis.fetch = vi.fn(
@@ -938,26 +939,27 @@ describe("streamQoder", () => {
       const events = await task;
 
       expect(events.at(-1)?.type).toBe("done");
+      expect(cancelled).toBe(true);
       expect(vi.getTimerCount()).toBe(0);
     } finally {
       vi.useRealTimers();
     }
   });
 
-  it("finishes on a bare 'data: [DONE]' line with the body left open", async () => {
+  it("finishes on a bare 'data: [DONE]' line", async () => {
     // Same sentinel, unwrapped.
     const sse = `${sseEnvelope(chunk({ content: "hi", role: "assistant" }))}data: [DONE]\n\n${FINISH_SSE}`;
     const body = new ReadableStream<Uint8Array>({
       start(controller) {
         controller.enqueue(new TextEncoder().encode(sse));
+        controller.close();
       },
     });
     globalThis.fetch = vi.fn(
       async () => new Response(body, { status: 200, headers: { "content-type": "text/event-stream" } }),
     ) as unknown as typeof fetch;
 
-    const stream = streamQoder(makeModel(), makeContext(), { apiKey: "fake" });
-    const events = await consume(stream);
+    const events = await consume(streamQoder(makeModel(), makeContext(), { apiKey: "fake" }));
 
     const done = events.find((e) => e.type === "done");
     expect(done, "expected a done event for the bare sentinel").toBeDefined();

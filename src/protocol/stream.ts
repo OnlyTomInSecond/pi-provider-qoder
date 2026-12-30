@@ -409,19 +409,18 @@ export function streamQoder(
           for (const event of dsmlParser.processChunk(content)) processDsmlEvent(event, fromReasoning);
         };
 
-        // `data: [DONE]` ends the model output, but the gateway's closing
-        // `event:finish` timing frame follows on the same connection (often in
-        // the same chunk). Cancelling the body at the sentinel left that frame
-        // in flight, so the kernel answered it with RST. Keep reading until the
-        // finish frame or EOF, bounded so a gateway that keeps the body open
-        // still completes instead of hanging.
+        // `data: [DONE]` ends the model output; the gateway's closing
+        // `event:finish` frame and HTTP chunk terminator follow on the same
+        // body. Keep reading to the body's natural EOF so the connection closes
+        // cleanly instead of being destroyed mid-flight (which made the kernel
+        // answer the server's close_notify with RST). Bounded in case a gateway
+        // holds the body open.
         let sawDone = false;
-        let sawFinishFrame = false;
         let drainDeadline = 0;
         let linesSinceYield = 0;
         let eventName: string | undefined;
 
-        while (!(sawDone && sawFinishFrame)) {
+        while (true) {
           let next: ReadableStreamReadResult<Uint8Array> | undefined;
           if (sawDone) {
             const remaining = drainDeadline - Date.now();
@@ -469,12 +468,7 @@ export function streamQoder(
               continue;
             }
 
-            if (sawDone) {
-              // Only the closing finish frame is expected after the sentinel.
-              if (eventName === "finish" && line.startsWith("data:")) sawFinishFrame = true;
-              if (line.startsWith("data:")) eventName = undefined;
-              continue;
-            }
+            if (sawDone) continue;
 
             // Yield every N lines to keep the event loop responsive. The flush
             // inside is throttled by DELTA_FLUSH_INTERVAL_MS, so a fast stream
