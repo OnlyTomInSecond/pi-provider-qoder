@@ -97,7 +97,7 @@ describe("settings file", () => {
 
 describe("resolvers", () => {
   it("defaults to qodercli values", () => {
-    expect(resolveMaxOutputTokens()).toBe(32_000);
+    expect(resolveMaxOutputTokens()).toBe(64_000);
     expect(resolveContextWindowOverride()).toBeUndefined();
     expect(resolvePreferMaxContext()).toBe(false);
     expect(resolveReasoningReplay()).toBe("none");

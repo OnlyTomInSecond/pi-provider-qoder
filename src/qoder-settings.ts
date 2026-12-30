@@ -12,7 +12,7 @@ import { readNumericOption } from "./util.js";
  *
  *   1. environment variable (per invocation, e.g. `QODER_CONTEXT_WINDOW=… pi`)
  *   2. this settings file (written by the `/qoder-settings` TUI command)
- *   3. the plugin defaults (qodercli-compatible: catalog context tier, 32K
+ *   3. the plugin defaults (qodercli-compatible: catalog context tier, 64K
  *      output, no reasoning replay)
  *
  * The file lives at `~/.pi/agent/qoder/qoder-settings.json` (or under
@@ -83,12 +83,11 @@ export const MAX_OUTPUT_TOKENS_LIMIT = 131072;
 /**
  * qodercli-compatible default per-request output cap.
  *
- * The CLI's own feature gate (`model_max_output_tokens`) defaults to 32_000
- * (`defaultTokens: 32e3`), and a live 1.1.106 request carries
- * `"max_tokens": 32000`; a larger cap only lets a runaway reasoning chain cost
- * more Credits.
+ * qodercli 1.2.7's `LeA()` defaults `max_tokens` to 64_000 (64e3); output is
+ * the priciest token class, so `/qoder-settings output 32000` remains an easy
+ * opt-down for cost control.
  */
-export const DEFAULT_MAX_OUTPUT_TOKENS = 32_000;
+export const DEFAULT_MAX_OUTPUT_TOKENS = 64_000;
 
 const SETTINGS_FILE = "qoder-settings.json";
 const REASONING_REPLAY_VALUES: readonly ReasoningReplay[] = ["none", "last", "all"];
@@ -205,7 +204,7 @@ export function resolvePreferMaxContext(env?: Readonly<Record<string, string | u
   return readQoderSettings().useMaxContext === true;
 }
 
-/** Per-request output cap: env > settings file > qodercli's 32K default. */
+/** Per-request output cap: env > settings file > qodercli's 64K default. */
 export function resolveMaxOutputTokens(env?: Readonly<Record<string, string | undefined>>): number {
   const fromEnv = readNumericOption(
     "QODER_MAX_OUTPUT_TOKENS",

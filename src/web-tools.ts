@@ -3,6 +3,7 @@ import { resolveQoderIdentity } from "./auth/oauth.js";
 import { buildAuthHeaders } from "./cosy.js";
 import { debugLog } from "./debug.js";
 import { fetchQoderJson } from "./http.js";
+import { LruMap } from "./lru.js";
 import { qoderEncodeBody } from "./protocol/encoding.js";
 import { resolveWebToolsEnabled } from "./qoder-settings.js";
 import {
@@ -46,10 +47,17 @@ export interface WebSearchArgs {
 
 export interface WebFetchArgs {
   url?: string;
+  prompt?: string;
 }
 
-/** Keep a fetched page from flooding the transcript; the tool states the cut. */
-const MAX_FETCH_CHARS = 40_000;
+/** qodercli's direct-mode caps: 50K returned, snippets 1000, top 10 hits. */
+const MAX_FETCH_CHARS = 50_000;
+const MAX_HITS = 10;
+const MAX_SNIPPET_CHARS = 1_000;
+const FETCH_TIMEOUT_MS = 20_000;
+const FETCH_CACHE_TTL_MS = 15 * 60_000;
+
+const fetchCache = new LruMap<string, { page: { content: string; title?: string }; expiresAt: number }>(64);
 
 const SEARCH_PARAMETERS = {
   type: "object",
@@ -79,6 +87,7 @@ const FETCH_PARAMETERS = {
   type: "object",
   properties: {
     url: { type: "string", description: "The absolute http(s) URL to fetch." },
+    prompt: { type: "string", description: "Optional goal describing what information to extract from the page." },
   },
   required: ["url"],
 } as const;
@@ -91,6 +100,74 @@ function asObject(value: unknown): Record<string, unknown> | undefined {
 
 function asString(value: unknown): string {
   return typeof value === "string" ? value : "";
+}
+
+/** Lowercase and strip a trailing dot like qodercli. */
+function normalizeDomain(domain: string): string {
+  return domain.trim().toLowerCase().replace(/\.$/, "");
+}
+
+/** A bare hostname (no scheme, path, port or wildcard), qodercli's rule. */
+function isValidDomain(domain: string): boolean {
+  const ascii = normalizeDomain(domain);
+  return (
+    ascii.length > 0 &&
+    ascii.length <= 253 &&
+    !/[\s/\\:@?#%*]/u.test(domain.trim()) &&
+    ascii.split(".").every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label))
+  );
+}
+
+function urlHostname(link: string): string {
+  try {
+    return new URL(link).hostname.replace(/\.$/, "").toLowerCase();
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * Re-apply domain filters locally (the backend's filtering is not strict)
+ * and cap results/snippets so one search cannot flood the context.
+ */
+export function filterWebSearchHits(
+  hits: QoderWebSearchHit[],
+  allowed?: string[],
+  blocked?: string[],
+): QoderWebSearchHit[] {
+  const allow = allowed?.map(normalizeDomain).filter(Boolean);
+  const block = blocked?.map(normalizeDomain).filter(Boolean);
+  return hits
+    .filter((hit) => {
+      const host = urlHostname(hit.link);
+      if (!host) return false;
+      const matches = (domain: string) => host === domain || host.endsWith(`.${domain}`);
+      if (allow?.length) return allow.some(matches);
+      if (block?.length) return !block.some(matches);
+      return true;
+    })
+    .slice(0, MAX_HITS)
+    .map((hit) => ({ ...hit, snippet: hit.snippet.slice(0, MAX_SNIPPET_CHARS) }));
+}
+
+/** qodercli's URL guard: length-capped, no embedded credentials, a real host. */
+function validateFetchUrl(raw: string): string {
+  if (raw.length > 2_000) throw new Error("URL is too long.");
+  let parsed: URL;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    throw new Error(`Invalid URL: ${raw}`);
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new Error(`Unsupported protocol: "${parsed.protocol}"`);
+  }
+  if (parsed.username || parsed.password || parsed.hostname.split(".").length < 2) {
+    throw new Error(`Invalid URL: ${raw}`);
+  }
+  // qodercli upgrades plain HTTP to HTTPS before fetching.
+  if (parsed.protocol === "http:") parsed.protocol = "https:";
+  return parsed.toString();
 }
 
 /** The region whose credentials pay for the call: the active model's, else global. */
@@ -108,12 +185,14 @@ async function postCenter<T>(
   url: string,
   payload: unknown,
   signal?: AbortSignal,
+  timeoutMs?: number,
 ): Promise<T> {
   const providerID = getQoderRegionConfig(mode).providerID;
   const authToken = await ctx.modelRegistry.getApiKeyForProvider(providerID);
   if (!authToken) throw new Error(`Qoder credentials not set. Run /login ${providerID}.`);
   const body = qoderEncodeBody(Buffer.from(JSON.stringify({ payload: JSON.stringify(payload), encodeVersion: "1" })));
   const identity = await resolveQoderIdentity(authToken, providerID, mode, { signal });
+  const sessionId = ctx.sessionManager?.getSessionId();
   return fetchQoderJson<T>(
     url,
     {
@@ -122,13 +201,14 @@ async function postCenter<T>(
         "Content-Type": "application/json",
         Accept: "application/json",
         ...(mode === "global" ? { "X-Qoder-Region": "2" } : {}),
+        ...(sessionId ? { "X-Session-ID": sessionId } : {}),
         ...buildAuthHeaders(body, url, { ...identity, authToken }),
       },
       // Buffer is a valid Uint8Array at runtime but not in DOM's BodyInit union.
       body: body as unknown as BodyInit,
       signal,
     },
-    { signal },
+    { signal, timeoutMs },
   );
 }
 
@@ -179,12 +259,19 @@ export function formatWebSearch(query: string, hits: QoderWebSearchHit[]): strin
 
 /** Pick the first renderable representation WebFetch returned, oldest format last. */
 export function parseFetchedPage(value: unknown, url: string): { content: string; title?: string } {
-  const results = asObject(value)?.results;
+  const response = asObject(value);
+  if (typeof response?.errorCode === "number" && response.errorCode !== 0) {
+    throw new Error(`WebFetch failed: code ${response.errorCode}, ${asString(response.errorMsg)}`);
+  }
+  const results = response?.results;
   const page = asObject(Array.isArray(results) ? results[0] : undefined);
   if (!page) throw new Error(`WebFetch returned no page for ${url}.`);
+  if (typeof page.errorCode === "number" && page.errorCode !== 0) {
+    throw new Error(`WebFetch failed: code ${page.errorCode}, ${asString(page.errorMsg)}`);
+  }
   const status = page.statusCode;
   if (typeof status === "number" && status >= 400) throw new Error(`WebFetch HTTP ${status} for ${url}.`);
-  const content = [page.markdown, page.text, page.html]
+  const content = [page.markdown, page.text, page.html, page.rawHtml]
     .map(asString)
     .find((text) => text.trim())
     ?.trim();
@@ -224,6 +311,9 @@ export function registerQoderWebTools(pi: ExtensionAPI): readonly string[] {
       if (input.allowed_domains?.length && input.blocked_domains?.length) {
         throw new Error("Cannot specify both allowed_domains and blocked_domains in the same request.");
       }
+      for (const domain of [...(input.allowed_domains ?? []), ...(input.blocked_domains ?? [])]) {
+        if (!isValidDomain(domain)) throw new Error(`Invalid domain: "${domain}". Use hostnames only.`);
+      }
       const mode = regionMode(ctx);
       const response = await postCenter(
         ctx,
@@ -235,10 +325,11 @@ export function registerQoderWebTools(pi: ExtensionAPI): readonly string[] {
           ...(input.blocked_domains?.length ? { blocked_domains: input.blocked_domains } : {}),
           timeRange: "NoLimit",
           contents: { mainText: false, markdownText: false, summary: false },
+          request_set_id: ctx.sessionManager?.getSessionId(),
         },
         signal,
       );
-      const hits = parseWebSearchHits(response);
+      const hits = filterWebSearchHits(parseWebSearchHits(response), input.allowed_domains, input.blocked_domains);
       return {
         content: [{ type: "text" as const, text: formatWebSearch(query, hits) }],
         details: { query, results: hits },
@@ -256,19 +347,29 @@ export function registerQoderWebTools(pi: ExtensionAPI): readonly string[] {
     ],
     parameters: FETCH_PARAMETERS,
     async execute(_toolCallId, params, signal, _onUpdate, ctx) {
-      const url = (params as WebFetchArgs).url?.trim();
-      if (!url) throw new Error("The 'url' parameter cannot be empty.");
-      const mode = regionMode(ctx);
-      const response = await postCenter(
-        ctx,
-        mode,
-        getQoderWebFetchURL(mode),
-        // qodercli's own WebFetch arguments: markdown only, 14s server-side budget.
-        { url, maxAge: 0, timeout: 14_000, formats: ["markdown"] },
-        signal,
-      );
-      const page = parseFetchedPage(response, url);
-      const heading = page.title ? `# ${page.title}\n\nSource: ${url}\n\n` : `Source: ${url}\n\n`;
+      const rawUrl = (params as WebFetchArgs).url?.trim();
+      if (!rawUrl) throw new Error("The 'url' parameter cannot be empty.");
+      const url = validateFetchUrl(rawUrl);
+      const cached = fetchCache.get(url);
+      let page: { content: string; title?: string };
+      if (cached && cached.expiresAt > Date.now()) {
+        page = cached.page;
+      } else {
+        const mode = regionMode(ctx);
+        const response = await postCenter(
+          ctx,
+          mode,
+          getQoderWebFetchURL(mode),
+          // qodercli's own WebFetch arguments: markdown only, 14s server-side budget.
+          { url, maxAge: 0, timeout: 14_000, formats: ["markdown"] },
+          signal,
+          FETCH_TIMEOUT_MS,
+        );
+        page = parseFetchedPage(response, url);
+        fetchCache.set(url, { page, expiresAt: Date.now() + FETCH_CACHE_TTL_MS });
+      }
+      const hint = (params as WebFetchArgs).prompt?.trim();
+      const heading = `${page.title ? `# ${page.title}\n\n` : ""}Source: ${url}${hint ? `\nFocus: ${hint}` : ""}\n\n`;
       return {
         content: [{ type: "text" as const, text: `${heading}${page.content}` }],
         details: { url, title: page.title, length: page.content.length },

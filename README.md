@@ -96,8 +96,8 @@ After login, `/model` (or `pi --list-models`) lists what that region offers.
 **Context & output.**
 
 - Context window: the **catalog default** tier (`context_config[*].is_default`, e.g. 200K when 200K/400K/1M are offered), because Qoder bills per token actually sent and a larger window only makes pi compact later. When no tier is marked as default the smallest tier wins, then the advertised `max_input_tokens`, then a 200K fallback. The plugin no longer rewrites `is_default` in the `model_config` it forwards, so the gateway sees the tier Qoder itself publishes.
-- Output: `max_tokens` 32000 by default (qodercli's own feature-gate default; its UI caps at 65536), lowerable per-request by pi (e.g. compaction). The documented upstream ceiling is 131072. Output carries the highest per-token price, so raising this is the most direct way to spend more Credits.
-- Reasoning replay: prior assistant thinking is **not** sent back by default. Replayed thinking is billed again on every following round; recorded reasoning-heavy sessions had 45–65% of their prompt tokens made of old thinking. `last` keeps only the current tool round, `all` reproduces qodercli's behavior. A timeout continuation always replays the partial reasoning it continues.
+- Output: `max_tokens` 64000 by default (qodercli 1.2.7's `LeA()` default), lowerable via `/qoder-settings output 32000` or per-request by pi (e.g. compaction). The documented upstream ceiling is 131072. Output carries the highest per-token price, so raising this is the most direct way to spend more Credits.
+- Reasoning replay: prior assistant thinking is **not** sent back by default. Replayed thinking is billed again on every following round; recorded reasoning-heavy sessions had 45–65% of their prompt tokens made of old thinking. `last` keeps only the current tool round, `all` reproduces qodercli's behavior (`preserve_thinking` default). The request explicitly carries `preserve_thinking: false` when replay is `none` and `true` for `last`/`all`, matching qodercli 1.2.7. A timeout continuation always replays the partial reasoning it continues.
 - Cost: Qoder bills in Credits, not USD, so pi's monetary `cost` is left at zero. The relative Credit multiplier (`price_factor`) is exposed as `priceFactor` metadata on each model when the live catalog reports it, and the official per-request `credits` / `original_credits` / `billable` fields are preserved on the runtime usage object when Qoder reports them. The multiplier is also appended to the model `name` (e.g. `Qwen3.8-Max · ×1.2`), which pi renders both as the picker's secondary row text and on its "Model Name" detail line; models without a price factor keep their display name unchanged.
 
 ### Credits settings (`/qoder-settings`)
@@ -107,7 +107,7 @@ pi's `/settings` only edits pi's own settings; extensions expose theirs through 
 ```text
 /qoder-settings
 /qoder-settings context 400000      # or: default | max (largest advertised tier)
-/qoder-settings output 65536        # max_tokens; default = 32000
+/qoder-settings output 32000        # max_tokens; default = 64000
 /qoder-settings reasoning none      # none (default) | last | all
 /qoder-settings stream-idle 60000   # max gap between chunks; default = 300000
 /qoder-settings stream-delta 100    # delta coalescing interval; default = 50
@@ -126,7 +126,7 @@ Values persist to `~/.pi/agent/qoder/qoder-settings.json` and apply immediately:
 ```json
 {
   "contextWindow": 200000,
-  "maxOutputTokens": 32000,
+  "maxOutputTokens": 64000,
   "replayReasoning": "none",
   "streamIdleTimeoutMs": 120000,
   "streamDeltaIntervalMs": 50,
@@ -138,7 +138,7 @@ Values persist to `~/.pi/agent/qoder/qoder-settings.json` and apply immediately:
 
 **Web tools.** `web_search` and `web_fetch` call Qoder's own search/fetch backends with your existing login (see [Web tools](#web-tools)) and are enabled by default; they cost nothing until the model actually calls one. Switch them off with the menu entry or `/qoder-settings web off` (or `QODER_WEB_TOOLS=0` for one invocation), and they leave the active tool set immediately — no `/reload` needed.
 
-**Reducing Credits.** Beyond choosing a cheaper model/effort level, pi-side levers are: keep the default context tier (earlier compaction means smaller prompts), keep the 32K output cap, keep reasoning replay off, and — for long sessions — start a fresh session or `/compact` manually instead of letting one conversation grow to hundreds of thousands of tokens.
+**Reducing Credits.** Beyond choosing a cheaper model/effort level, pi-side levers are: keep the default context tier (earlier compaction means smaller prompts), keep reasoning replay off (or lower the output cap to 32K), and — for long sessions — start a fresh session or `/compact` manually instead of letting one conversation grow to hundreds of thousands of tokens.
 
 ### Thinking & effort
 
@@ -160,7 +160,7 @@ Every non-credential variable below can also be set persistently from `/qoder-se
 | `QODERCN_API_KEY`, `QODERCN_PERSONAL_ACCESS_TOKEN`, `QODERCN_PAT` | China PAT (first non-empty wins). |
 | `QODER_STREAM_IDLE_TIMEOUT_MS` | Max gap between streamed chunks before the reply is treated as stalled (default `300000` ms; qodercli's `bodyIdleTimeout`). The first byte has its own 120s budget, capped by this value. |
 | `QODER_STREAM_DELTA_INTERVAL_MS` | Minimum gap between streamed text/thinking deltas (default `50` ms). Higher values cut UI CPU on long responses. |
-| `QODER_MAX_OUTPUT_TOKENS` | Per-request `max_tokens` (default `32000`, max `131072`). Raise it only when a task genuinely needs long generations; output is the priciest token class. |
+| `QODER_MAX_OUTPUT_TOKENS` | Per-request `max_tokens` (default `64000`, max `131072`). Raise it only when a task genuinely needs long generations; output is the priciest token class. |
 | `QODER_CONTEXT_WINDOW` | Force the context window pi uses for every Qoder model (capped to the largest tier the catalog advertises). |
 | `QODER_CONTEXT_MAX` | `1` restores the old behavior of using the largest advertised context tier (more compacting headroom, more Credits). |
 | `QODER_REPLAY_REASONING` | `none` (default) drops prior thinking from the prompt, `last` keeps only the current tool round, `all` replays everything (qodercli behavior, most Credits). |
@@ -178,7 +178,10 @@ The extension registers two pi tools that use **Qoder's own search backends**, s
 | `web_search` | `POST /algo/api/v1/webSearch/oneSearch?Encode=1` on the region's `center` service |
 | `web_fetch` | `POST /algo/api/v1/webFetch?Encode=1` on the region's `center` service |
 
-These are the same endpoints `qodercli`'s built-in `WebSearch`/`WebFetch` tools call: `{ payload: JSON.stringify(...), encodeVersion: "1" }`, COSY-signed with the account's job token, using the `qoder` or `qoder-cn` credentials of the model that is currently active. `web_search` accepts `query` plus optional `allowed_domains` / `blocked_domains`; `web_fetch` returns the page as markdown (truncated at 40 000 characters).
+These are the same endpoints `qodercli` (1.2.7) uses for its `qoder` search provider and remote WebFetch content provider: `{ payload: JSON.stringify(...), encodeVersion: "1" }`, COSY-signed with the account's job token, using the `qoder` or `qoder-cn` credentials of the model that is currently active, with `X-Session-ID` / `request_set_id` forwarded from the pi session.
+
+- `web_search` accepts `query` plus optional `allowed_domains` / `blocked_domains`. Like qodercli, domains are validated locally (bare hostnames only), results are filtered again locally by hostname/subdomain, capped to the top **10** hits with snippets truncated to **1 000** characters, and backend `errorCode: 200` (empty result) is treated as zero hits.
+- `web_fetch` validates the URL (http/https only, no embedded credentials, http upgraded to https), returns the page as markdown (truncated at **50 000** characters like qodercli's direct mode), and caches pages in memory for 15 minutes (LRU, 64 entries). An optional `prompt` argument is echoed as a `Focus:` header so the calling model sees its extraction goal alongside the page text.
 
 Both are **enabled by default** and cost nothing until the model calls one. Disable them with `/qoder-settings web off` or `QODER_WEB_TOOLS=0`.
 

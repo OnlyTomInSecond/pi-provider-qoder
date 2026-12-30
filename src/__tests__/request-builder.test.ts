@@ -66,7 +66,7 @@ describe("buildQoderChatRequest", () => {
     // No catalog signal either way: qodercli also sends reasoning_effort
     // "none" to switch the gateway off the reasoning path.
     expect(parameters.reasoning_effort).toBe("none");
-    expect(parameters.max_tokens).toBe(32_000);
+    expect(parameters.max_tokens).toBe(64_000);
   });
 
   it("raises the output cap through QODER_MAX_OUTPUT_TOKENS", () => {
@@ -78,7 +78,7 @@ describe("buildQoderChatRequest", () => {
   it("ignores an out-of-range QODER_MAX_OUTPUT_TOKENS", () => {
     for (const value of ["0", "-1", "200000", "nope"]) {
       const request = build({ env: { QODER_MAX_OUTPUT_TOKENS: value } });
-      expect((request.body.parameters as Record<string, unknown>).max_tokens).toBe(32_000);
+      expect((request.body.parameters as Record<string, unknown>).max_tokens).toBe(64_000);
     }
   });
 
@@ -218,9 +218,12 @@ describe("qodercli parameter parity", () => {
     expect(body.parameters).toMatchObject({ context_length: lite.contextWindow });
   });
 
-  it("never sends preserve_thinking: the gateway rejects it for chat models", () => {
-    // Live 400: {"code":"invalid_parameter_error","message":"preserve_thinking is not supported"}
-    expect(build().body.parameters).not.toHaveProperty("preserve_thinking");
+  it("sends preserve_thinking matching the reasoning replay policy (qodercli 1.2.7)", () => {
+    // Live-verified on the current gateway (200 OK); qodercli 1.2.7 defaults preserve to true.
+    const params = (r: ReturnType<typeof build>) => r.body.parameters as Record<string, unknown>;
+    expect(params(build()).preserve_thinking).toBe(false);
+    expect(params(build({ env: { QODER_REPLAY_REASONING: "all" } })).preserve_thinking).toBe(true);
+    expect(params(build({ env: { QODER_REPLAY_REASONING: "last" } })).preserve_thinking).toBe(true);
   });
 });
 

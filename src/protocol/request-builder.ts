@@ -107,8 +107,8 @@ export interface QoderChatRequest {
 
 /** Resolve the output cap from our default and any host/pi limits. */
 function resolveMaxTokens(model: Model<Api>, options?: SimpleStreamOptions): number {
-  // Default to qodercli's 32K (QODER_MAX_OUTPUT_TOKENS raises it, up to the
-  // documented 131072 ceiling). Output tokens carry the highest per-token
+  // Default to qodercli 1.2.7's 64K (QODER_MAX_OUTPUT_TOKENS overrides it, up
+  // to the documented 131072 ceiling). Output tokens carry the highest per-token
   // price, so a bigger ceiling only lets a runaway reasoning chain cost more.
   // The model metadata and the caller can still lower it (e.g. compaction).
   let maxTokens = resolveMaxOutputTokens(options?.env);
@@ -296,6 +296,9 @@ export function buildQoderChatRequest(input: QoderChatRequestInput): QoderChatRe
   const currentTools = currentSystem?.toolsAdded ?? flatContext.tools ?? [];
   const toolsRaw = currentTools.length > 0 ? transformTools(currentTools) : undefined;
   const { parameters, thinkingEnabled } = buildParameters(model, modelConfig, options);
+  // qodercli 1.2.7 sends preserve_thinking alongside reasoning_content; tell
+  // the gateway explicitly whether prior thinking is part of this prompt.
+  parameters.preserve_thinking = replayReasoning !== "none";
 
   // Qoder groups billing/records per agentic "run". qodercli keeps one
   // request_set_id + business.id per run (created at run start, threaded through

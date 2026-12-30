@@ -2,6 +2,7 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import { getQoderDebugLogPath } from "./debug.js";
 import { DELTA_FLUSH_INTERVAL_MS } from "./protocol/delta-coalescer.js";
 import {
+  DEFAULT_MAX_OUTPUT_TOKENS,
   DEFAULT_REQUEST_TIME_GAP_MINUTES,
   DEFAULT_STREAM_IDLE_TIMEOUT_MS,
   getQoderSettingsPath,
@@ -23,9 +24,8 @@ import {
  * compaction, and the request builder reads the same settings per request.
  */
 
-const DEFAULT_OUTPUT_TOKENS = 32_000;
 const CONTEXT_PRESETS = [200_000, 400_000, 1_000_000] as const;
-const OUTPUT_PRESETS = [DEFAULT_OUTPUT_TOKENS, 65_536, MAX_OUTPUT_TOKENS_LIMIT] as const;
+const OUTPUT_PRESETS = [DEFAULT_MAX_OUTPUT_TOKENS, 32_000, MAX_OUTPUT_TOKENS_LIMIT] as const;
 const STREAM_IDLE_PRESETS = [DEFAULT_STREAM_IDLE_TIMEOUT_MS, 60_000, 300_000] as const;
 const STREAM_DELTA_PRESETS = [DELTA_FLUSH_INTERVAL_MS, 0, 100, 250] as const;
 const REQUEST_TIME_GAP_PRESETS = [DEFAULT_REQUEST_TIME_GAP_MINUTES, 0, 5, 30, 60] as const;
@@ -46,7 +46,7 @@ function contextLabel(settings: QoderSettings): string {
 export function describeQoderSettings(settings: QoderSettings): string {
   return [
     `Context window: ${contextLabel(settings)}`,
-    `Max output tokens: ${settings.maxOutputTokens ?? DEFAULT_OUTPUT_TOKENS}`,
+    `Max output tokens: ${settings.maxOutputTokens ?? DEFAULT_MAX_OUTPUT_TOKENS}`,
     `Replay prior reasoning: ${settings.replayReasoning ?? "none"}`,
     `Stream idle timeout: ${settings.streamIdleTimeoutMs ?? DEFAULT_STREAM_IDLE_TIMEOUT_MS} ms`,
     `Delta interval: ${settings.streamDeltaIntervalMs ?? DELTA_FLUSH_INTERVAL_MS} ms`,
@@ -247,8 +247,8 @@ export function registerQoderSettingsUi(pi: ExtensionAPI, apply: () => void): vo
   async function editOutput(ctx: ExtensionContext): Promise<void> {
     const current = readQoderSettings();
     const labels = [
-      `${DEFAULT_OUTPUT_TOKENS} (official qodercli default)`,
-      ...OUTPUT_PRESETS.filter((tokens) => tokens !== DEFAULT_OUTPUT_TOKENS).map((tokens) =>
+      `${DEFAULT_MAX_OUTPUT_TOKENS} (official qodercli default)`,
+      ...OUTPUT_PRESETS.filter((tokens) => tokens !== DEFAULT_MAX_OUTPUT_TOKENS).map((tokens) =>
         presetLabel(tokens, current.maxOutputTokens),
       ),
       "Custom…",
@@ -256,7 +256,10 @@ export function registerQoderSettingsUi(pi: ExtensionAPI, apply: () => void): vo
     const choice = await ctx.ui.select("Max output tokens", labels);
     if (!choice) return;
     if (choice === "Custom…") {
-      const raw = await ctx.ui.input(`Max output tokens (1..${MAX_OUTPUT_TOKENS_LIMIT}):`, "32000");
+      const raw = await ctx.ui.input(
+        `Max output tokens (1..${MAX_OUTPUT_TOKENS_LIMIT}):`,
+        String(DEFAULT_MAX_OUTPUT_TOKENS),
+      );
       if (raw === undefined) return;
       const tokens = positiveInteger(raw);
       if (tokens === undefined || tokens > MAX_OUTPUT_TOKENS_LIMIT) {
@@ -408,7 +411,7 @@ export function registerQoderSettingsUi(pi: ExtensionAPI, apply: () => void): vo
         const current = readQoderSettings();
         const choice = await ctx.ui.select(`Qoder settings\n${describeQoderSettings(current)}`, [
           `Context window: ${contextLabel(current)}`,
-          `Max output tokens: ${current.maxOutputTokens ?? DEFAULT_OUTPUT_TOKENS}`,
+          `Max output tokens: ${current.maxOutputTokens ?? DEFAULT_MAX_OUTPUT_TOKENS}`,
           `Replay prior reasoning: ${current.replayReasoning ?? "none"}`,
           `Web tools (web_search / web_fetch): ${current.webTools === false ? "off" : "on"}`,
           "Advanced…",

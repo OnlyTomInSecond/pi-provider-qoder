@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { clearQoderSettingsCache, writeQoderSettings } from "../qoder-settings.js";
 import {
+  filterWebSearchHits,
   formatWebSearch,
   parseFetchedPage,
   parseWebSearchHits,
@@ -85,8 +86,40 @@ describe("parseFetchedPage", () => {
   });
 
   it("truncates an over-long page", () => {
-    const page = parseFetchedPage({ results: [{ markdown: "x".repeat(50_000) }] }, "https://x.test");
-    expect(page.content).toContain("[truncated at 40000 characters]");
+    const page = parseFetchedPage({ results: [{ markdown: "x".repeat(60_000) }] }, "https://x.test");
+    expect(page.content).toContain("[truncated at 50000 characters]");
+  });
+
+  it("surfaces gateway errorCode and falls back to rawHtml", () => {
+    expect(() => parseFetchedPage({ errorCode: 400, errorMsg: "bad url" }, "https://x.test")).toThrow(
+      "WebFetch failed: code 400",
+    );
+    expect(parseFetchedPage({ results: [{ rawHtml: "<p>hi</p>" }] }, "https://x.test").content).toBe("<p>hi</p>");
+  });
+});
+
+describe("filterWebSearchHits", () => {
+  const hits = [
+    { title: "A", link: "https://sub.example.com/a", snippet: "s".repeat(1500), publishedTime: "" },
+    { title: "B", link: "https://other.com/b", snippet: "sb", publishedTime: "2026-01-01" },
+    ...Array.from({ length: 12 }, (_, i) => ({
+      title: `E${i}`,
+      link: `https://example.com/${i}`,
+      snippet: "s",
+      publishedTime: "",
+    })),
+  ];
+
+  it("enforces allowed_domains and snippet caps locally", () => {
+    const out = filterWebSearchHits(hits, ["example.com"], undefined);
+    expect(out.every((h) => h.link.includes("example.com"))).toBe(true);
+    expect(out).toHaveLength(10);
+    expect(out[0]?.snippet).toHaveLength(1000);
+  });
+
+  it("enforces blocked_domains locally", () => {
+    const out = filterWebSearchHits(hits, undefined, ["other.com"]);
+    expect(out.some((h) => h.link.includes("other.com"))).toBe(false);
   });
 });
 
@@ -163,18 +196,71 @@ describe("web tool registration", () => {
       ?.execute("id", { url: "https://x.test" }, undefined, undefined, { ...ctx, model: { provider: "qoder-cn" } });
     expect(calls[0]?.url).toBe("https://gateway.qoder.com.cn/algo/api/v1/webFetch?Encode=1");
     expect(JSON.parse(String(calls[0]?.payload.payload))).toEqual({
-      url: "https://x.test",
+      url: "https://x.test/",
       maxAge: 0,
       timeout: 14_000,
       formats: ["markdown"],
     });
   });
 
-  it("rejects an empty query before calling the backend", async () => {
+  it("rejects an empty query or malformed domains before calling the backend", async () => {
     const calls = stubFetch({});
     await expect(tools.get("web_search")?.execute("id", { query: "  " }, undefined, undefined, ctx)).rejects.toThrow(
       "cannot be empty",
     );
+    await expect(
+      tools
+        .get("web_search")
+        ?.execute("id", { query: "pi", allowed_domains: ["https://a.com/x"] }, undefined, undefined, ctx),
+    ).rejects.toThrow("Invalid domain");
     expect(calls).toHaveLength(0);
+  });
+
+  it("filters search results locally and sends session headers", async () => {
+    const calls: { payload: Record<string, unknown>; sessionHeader?: string }[] = [];
+    vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
+      calls.push({
+        payload: decodeQoderBody(init) as Record<string, unknown>,
+        sessionHeader: (init.headers as Record<string, string>)["X-Session-ID"],
+      });
+      return new Response(
+        JSON.stringify({
+          pageItems: [
+            { title: "A", link: "https://a.test/1", snippet: "s" },
+            { title: "B", link: "https://evil.test/2", snippet: "s" },
+          ],
+        }),
+        { status: 200 },
+      );
+    });
+    const sessionCtx = { ...ctx, sessionManager: { getSessionId: () => "sess-123" } };
+    const result = await tools
+      .get("web_search")
+      ?.execute("id", { query: "pi", allowed_domains: ["a.test"] }, undefined, undefined, sessionCtx);
+    expect(JSON.parse(String(calls[0]?.payload.payload))).toMatchObject({
+      allowed_domains: ["a.test"],
+      request_set_id: "sess-123",
+    });
+    expect(calls[0]?.sessionHeader).toBe("sess-123");
+    expect(result?.content[0]?.text).toContain("https://a.test/1");
+    expect(result?.content[0]?.text).not.toContain("evil.test");
+  });
+
+  it("validates WebFetch URLs (HTTPS upgrade, no credentials, no non-http schemes) and caches pages", async () => {
+    const calls = stubFetch({ results: [{ markdown: "# Cached", metadata: { title: "T" } }] });
+    await expect(
+      tools.get("web_fetch")?.execute("id", { url: "file:///etc/passwd" }, undefined, undefined, ctx),
+    ).rejects.toThrow("Unsupported protocol");
+    await expect(
+      tools.get("web_fetch")?.execute("id", { url: "https://user:pw@x.test/" }, undefined, undefined, ctx),
+    ).rejects.toThrow("Invalid URL");
+    expect(calls).toHaveLength(0);
+
+    const url = `https://cache-test.invalid/${Date.now()}`;
+    await tools.get("web_fetch")?.execute("id", { url: url.replace("https:", "http:") }, undefined, undefined, ctx);
+    const result = await tools.get("web_fetch")?.execute("id", { url }, undefined, undefined, ctx);
+    expect(calls).toHaveLength(1);
+    expect(JSON.parse(String(calls[0]?.payload.payload)).url).toBe(url);
+    expect(result?.content[0]?.text).toContain("# Cached");
   });
 });
