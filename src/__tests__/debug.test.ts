@@ -1,18 +1,15 @@
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEBUG_LOG_MAX_BYTES, debugLog, getQoderDebugLogPath } from "../debug.js";
-import { clearQoderSettingsCache, writeQoderSettings } from "../qoder-settings.js";
 
 beforeEach(() => {
-  clearQoderSettingsCache();
-  writeQoderSettings({});
+  vi.stubEnv("QODER_DEBUG", "0");
   rmSync(getQoderDebugLogPath(), { force: true });
 });
 
 afterEach(() => {
+  vi.unstubAllEnvs();
   vi.restoreAllMocks();
-  clearQoderSettingsCache();
-  writeQoderSettings({});
   rmSync(getQoderDebugLogPath(), { force: true });
 });
 
@@ -25,7 +22,7 @@ describe("debugLog", () => {
   });
 
   it("appends the message and error stack to the log file instead of stderr", () => {
-    writeQoderSettings({ debug: true });
+    vi.stubEnv("QODER_DEBUG", "1");
     const spy = vi.spyOn(console, "error").mockImplementation(() => {});
     const error = new Error("boom");
     debugLog("something failed", error);
@@ -39,7 +36,7 @@ describe("debugLog", () => {
   });
 
   it("trims the oldest entries once the file exceeds its size cap", () => {
-    writeQoderSettings({ debug: true });
+    vi.stubEnv("QODER_DEBUG", "1");
     const path = getQoderDebugLogPath();
     const padding = "x".repeat(20_000);
     const entries = `${"old entry\n".repeat(Math.ceil(DEBUG_LOG_MAX_BYTES / 10))}${padding}\n`;

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import {
   buildThinkingConfig,
   contextWindowFromCatalog,
@@ -9,6 +9,7 @@ import {
   toQoderModelId,
   ZERO_COST,
 } from "../catalog.js";
+import { clearQoderSettingsCache, writeQoderSettings } from "../qoder-settings.js";
 
 // ── staticModels ──────────────────────────────────────────────────────────
 
@@ -169,22 +170,21 @@ describe("contextWindowFromCatalog", () => {
     expect(contextWindowFromCatalog({ key: "lite" })).toBe(DEFAULT_CONTEXT_WINDOW);
   });
 
-  it("forces a window through QODER_CONTEXT_WINDOW, capped to the largest tier", () => {
+  afterEach(() => {
+    clearQoderSettingsCache();
+    writeQoderSettings({});
+  });
+
+  it("uses the settings-file contextWindow override, capped to the largest tier", () => {
     const entry = {
       context_config: { "200K": { token_count: 200000, is_default: true }, "1M": { token_count: 1000000 } },
     };
-    expect(contextWindowFromCatalog(entry, { QODER_CONTEXT_WINDOW: "400000" })).toBe(400000);
-    expect(contextWindowFromCatalog(entry, { QODER_CONTEXT_WINDOW: "2000000" })).toBe(1000000);
-    expect(contextWindowFromCatalog(entry, { QODER_CONTEXT_WINDOW: "nope" })).toBe(200000);
-  });
-
-  it("restores the legacy largest-tier behavior through QODER_CONTEXT_MAX=1", () => {
-    expect(
-      contextWindowFromCatalog(
-        { context_config: { "200K": { token_count: 200000, is_default: true }, "1M": { token_count: 1000000 } } },
-        { QODER_CONTEXT_MAX: "1" },
-      ),
-    ).toBe(1000000);
+    writeQoderSettings({ contextWindow: 400000 });
+    expect(contextWindowFromCatalog(entry)).toBe(400000);
+    writeQoderSettings({ contextWindow: 2000000 });
+    expect(contextWindowFromCatalog(entry)).toBe(1000000);
+    writeQoderSettings({});
+    expect(contextWindowFromCatalog(entry)).toBe(200000);
   });
 });
 

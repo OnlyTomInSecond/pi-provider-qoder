@@ -1,7 +1,6 @@
 import { appendFileSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { getQoderStatePath } from "./home.js";
-import { resolveDebugEnabled } from "./qoder-settings.js";
 
 /**
  * Size cap for the diagnostic log. Entries are appended to a file instead of
@@ -54,11 +53,11 @@ function trimLog(path: string): void {
  * Several code paths intentionally swallow errors (catalog refresh, env PAT
  * exchange fallthrough, token refresh, userinfo lookup, run finishing). Logging
  * them to a bounded file keeps normal runs quiet and the TUI clean while making
- * failures diagnosable. Diagnostics come from `QODER_DEBUG` or the `debug` flag
- * in `/qoder-settings`.
+ * failures diagnosable. Enabled by setting `QODER_DEBUG=1` in the environment.
  */
 export function debugLog(message: string, error?: unknown): void {
-  if (!resolveDebugEnabled()) return;
+  const flag = process.env.QODER_DEBUG?.trim().toLowerCase();
+  if (!flag || flag === "0" || flag === "false" || flag === "off") return;
   try {
     const path = getQoderDebugLogPath();
     mkdirSync(dirname(path), { recursive: true });

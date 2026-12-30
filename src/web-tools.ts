@@ -1,11 +1,9 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { resolveQoderIdentity } from "./auth/oauth.js";
 import { buildAuthHeaders } from "./cosy.js";
-import { debugLog } from "./debug.js";
 import { fetchQoderJson } from "./http.js";
 import { LruMap } from "./lru.js";
 import { qoderEncodeBody } from "./protocol/encoding.js";
-import { resolveWebToolsEnabled } from "./qoder-settings.js";
 import {
   getQoderModeForProvider,
   getQoderRegionConfig,
@@ -27,8 +25,8 @@ import {
  * envelope as `business.finish` — so the request path is shared with
  * `postCenter()` below.
  *
- * The tools are on by default and can be switched off in `/qoder-settings` (or
- * with `QODER_WEB_TOOLS=0`); see `resolveWebToolsEnabled`.
+ * The tools are registered on startup like any other pi extension tool; users
+ * can toggle them with pi's own tool controls.
  */
 
 /** One hit from the WebSearch backend (`pageItems`), as qodercli maps it. */
@@ -285,16 +283,12 @@ export function parseFetchedPage(value: unknown, url: string): { content: string
 export const QODER_WEB_TOOL_NAMES = ["web_search", "web_fetch"] as const;
 
 /**
- * Register the tools unless the settings file or `QODER_WEB_TOOLS` disables
- * them. Returns the registered names (empty when disabled or unsupported).
+ * Register both tools on the host. Returns the registered names (empty when
+ * the host has no tool API).
  */
 export function registerQoderWebTools(pi: ExtensionAPI): readonly string[] {
   // Alternate hosts (OMP-style fakes) can ship without the tool API.
   if (typeof pi.registerTool !== "function") return [];
-  if (!resolveWebToolsEnabled()) {
-    debugLog("Qoder web tools disabled; set webTools=true in /qoder-settings to enable them");
-    return [];
-  }
   pi.registerTool({
     name: "web_search",
     label: "Web Search",

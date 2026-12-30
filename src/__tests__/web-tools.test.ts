@@ -1,5 +1,4 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { clearQoderSettingsCache, writeQoderSettings } from "../qoder-settings.js";
 import {
   filterWebSearchHits,
   formatWebSearch,
@@ -131,18 +130,8 @@ describe("web tool switch", () => {
     return names;
   }
 
-  afterEach(() => {
-    clearQoderSettingsCache();
-    writeQoderSettings({});
-  });
-
   it("registers both tools by default", () => {
     expect(register()).toEqual([...QODER_WEB_TOOL_NAMES]);
-  });
-
-  it("registers nothing once the setting turns them off", () => {
-    writeQoderSettings({ webTools: false });
-    expect(register()).toEqual([]);
   });
 
   it("registers nothing for a host without the tool API", () => {

@@ -12,13 +12,7 @@ import {
 } from "@earendil-works/pi-ai";
 import type { QoderIdentity } from "../auth/oauth.js";
 import type { QoderModelEntry } from "../catalog.js";
-import {
-  DEFAULT_REQUEST_TIME_GAP_MINUTES,
-  resolveMaxOutputTokens,
-  resolveReasoningReplay,
-  resolveRequestTimeGapMinutes,
-  resolveRequestTimestampEnabled,
-} from "../qoder-settings.js";
+import { resolveMaxOutputTokens, resolveReasoningReplay } from "../qoder-settings.js";
 import { getQoderSessionType, type QoderMode } from "../region.js";
 import { markPromptCacheTail } from "./cache-control.js";
 import { getQoderRunIdentity } from "./run-state.js";
@@ -41,8 +35,8 @@ function stableHash(...inputs: string[]): string {
   return crypto.createHash("sha256").update(inputs.join("\0")).digest("hex").slice(0, 16);
 }
 
-/** Default gap for injecting the clock during a tool round, in addition to user turns. */
-export const REQUEST_TIME_GAP_MS = DEFAULT_REQUEST_TIME_GAP_MINUTES * 60_000;
+/** Gap for injecting the clock during a tool round, in addition to user turns. */
+export const REQUEST_TIME_GAP_MS = 10 * 60_000;
 
 /** UTC timestamp with second precision for the per-request tail message. */
 function requestTimeText(now: number): string {
@@ -107,11 +101,9 @@ export interface QoderChatRequest {
 
 /** Resolve the output cap from our default and any host/pi limits. */
 function resolveMaxTokens(model: Model<Api>, options?: SimpleStreamOptions): number {
-  // Default to qodercli 1.2.7's 64K (QODER_MAX_OUTPUT_TOKENS overrides it, up
-  // to the documented 131072 ceiling). Output tokens carry the highest per-token
-  // price, so a bigger ceiling only lets a runaway reasoning chain cost more.
+  // Default to qodercli 1.2.7's 64K (configurable via `/qoder-settings output`).
   // The model metadata and the caller can still lower it (e.g. compaction).
-  let maxTokens = resolveMaxOutputTokens(options?.env);
+  let maxTokens = resolveMaxOutputTokens();
   for (const limit of [model.maxTokens, options?.maxTokens]) {
     if (limit === undefined) continue;
     if (!Number.isInteger(limit) || limit <= 0) throw new Error("Qoder maxTokens must be a positive integer");
@@ -257,7 +249,7 @@ export function buildQoderChatRequest(input: QoderChatRequestInput): QoderChatRe
   const transcriptMessages = withoutInitialSystemMessage(context.messages);
   // A timeout continuation must see the partial reasoning it is continuing;
   // replaying it costs one request and only happens after a failed stream.
-  const replayReasoning = isResumeAttempt(options) ? "all" : resolveReasoningReplay(options?.env);
+  const replayReasoning = isResumeAttempt(options) ? "all" : resolveReasoningReplay();
   const normalizedMessages = transformMessagesForQoder(transcriptMessages, replayReasoning);
   // Resolve the current prompt and tool set in a single transcript pass:
   // getCurrentSystemPrompt() would re-walk the messages (and re-resolve the
@@ -317,15 +309,12 @@ export function buildQoderChatRequest(input: QoderChatRequestInput): QoderChatRe
   const now = Date.now();
   const previousRequestAt = lastRequestAt(context.messages);
   const lastTranscriptRole = context.messages.at(-1)?.role;
-  const requestTimestamp = resolveRequestTimestampEnabled(options?.env);
-  const requestTimeGapMs = resolveRequestTimeGapMinutes(options?.env) * 60_000;
   // Keep the clock at the very tail (and out of the persisted history) so
   // long-running tasks know the current time without invalidating the prefix.
   // User turns always get it; during tool rounds it is refreshed only after a
   // long gap so concurrent tool batches do not add a tiny message every call.
   const injectTime =
-    requestTimestamp &&
-    (lastTranscriptRole === "user" || previousRequestAt === undefined || now - previousRequestAt >= requestTimeGapMs);
+    lastTranscriptRole === "user" || previousRequestAt === undefined || now - previousRequestAt >= REQUEST_TIME_GAP_MS;
   const wireMessages = [
     ...(systemText ? [{ role: "system", content: systemText }] : []),
     ...normalizedMessages,
@@ -346,8 +335,8 @@ export function buildQoderChatRequest(input: QoderChatRequestInput): QoderChatRe
     source: 1,
     version: "3",
     // qodercli's own default per build: `qoderclicn` for the CN client,
-    // `qodercli` for the global one (QODER_SESSION_TYPE overrides both).
-    session_type: getQoderSessionType(providerMode, options?.env),
+    // `qodercli` for the global one.
+    session_type: getQoderSessionType(providerMode),
     agent_id: "agent_common",
     task_id: "common",
     aliyun_user_type: "",

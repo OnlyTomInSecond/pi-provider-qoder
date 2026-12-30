@@ -69,17 +69,11 @@ describe("buildQoderChatRequest", () => {
     expect(parameters.max_tokens).toBe(64_000);
   });
 
-  it("raises the output cap through QODER_MAX_OUTPUT_TOKENS", () => {
+  it("raises the output cap through the settings file, bounded by model.maxTokens", () => {
+    writeQoderSettings({ maxOutputTokens: 100000 });
     const model = { ...lite, maxTokens: 131072 } as Model<Api>;
-    const request = build({ env: { QODER_MAX_OUTPUT_TOKENS: "65536" } }, model);
-    expect((request.body.parameters as Record<string, unknown>).max_tokens).toBe(65536);
-  });
-
-  it("ignores an out-of-range QODER_MAX_OUTPUT_TOKENS", () => {
-    for (const value of ["0", "-1", "200000", "nope"]) {
-      const request = build({ env: { QODER_MAX_OUTPUT_TOKENS: value } });
-      expect((request.body.parameters as Record<string, unknown>).max_tokens).toBe(64_000);
-    }
+    expect((build(undefined, model).body.parameters as Record<string, unknown>).max_tokens).toBe(100000);
+    expect((build().body.parameters as Record<string, unknown>).max_tokens).toBe(lite.maxTokens);
   });
 
   it("does not replay prior reasoning by default", () => {
@@ -102,7 +96,7 @@ describe("buildQoderChatRequest", () => {
     expect(JSON.stringify(request.body.messages)).not.toContain("private plan");
   });
 
-  it("replays prior reasoning when QODER_REPLAY_REASONING=all", () => {
+  it("replays prior reasoning when replayReasoning is all", () => {
     const context = normalizeContext({
       systemPrompt: "",
       messages: [
@@ -118,7 +112,8 @@ describe("buildQoderChatRequest", () => {
       ],
       tools: [],
     } as unknown as Context);
-    const request = build({ env: { QODER_REPLAY_REASONING: "all" } }, lite, { key: "lite" }, context);
+    writeQoderSettings({ replayReasoning: "all" });
+    const request = build(undefined, lite, { key: "lite" }, context);
     expect(JSON.stringify(request.body.messages)).toContain("private plan");
   });
 
@@ -222,8 +217,10 @@ describe("qodercli parameter parity", () => {
     // Live-verified on the current gateway (200 OK); qodercli 1.2.7 defaults preserve to true.
     const params = (r: ReturnType<typeof build>) => r.body.parameters as Record<string, unknown>;
     expect(params(build()).preserve_thinking).toBe(false);
-    expect(params(build({ env: { QODER_REPLAY_REASONING: "all" } })).preserve_thinking).toBe(true);
-    expect(params(build({ env: { QODER_REPLAY_REASONING: "last" } })).preserve_thinking).toBe(true);
+    writeQoderSettings({ replayReasoning: "all" });
+    expect(params(build()).preserve_thinking).toBe(true);
+    writeQoderSettings({ replayReasoning: "last" });
+    expect(params(build()).preserve_thinking).toBe(true);
   });
 });
 
@@ -312,18 +309,6 @@ describe("region-specific session identity", () => {
     });
     expect(request.body.session_type).toBe("qoderclicn");
     expect((request.body.business as { product: string }).product).toBe("cli");
-  });
-
-  it("honours qodercli's QODER_SESSION_TYPE override", () => {
-    const request = buildQoderChatRequest({
-      model: lite,
-      context: makeContext(),
-      options: { env: { QODER_SESSION_TYPE: "my-host" } as never },
-      providerMode: "global",
-      modelConfig: { key: "lite" },
-      identity,
-    });
-    expect(request.body.session_type).toBe("my-host");
   });
 });
 describe("run identity", () => {
@@ -420,30 +405,11 @@ describe("request timestamp", () => {
     });
   });
 
-  it("skips the timestamp when disabled by settings or env", () => {
+  it("always refreshes the timestamp on a user turn", () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-12-26T22:50:01.000Z"));
-    const disabled = build({ env: { QODER_REQUEST_TIMESTAMP: "off" } });
-    expect(JSON.stringify(disabled.body.messages)).not.toContain("Current time (UTC)");
-
-    writeQoderSettings({ requestTimestamp: false });
-    const stored = build();
-    expect(JSON.stringify(stored.body.messages)).not.toContain("Current time (UTC)");
-    writeQoderSettings({});
-  });
-
-  it("uses the configured tool-round gap", () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(new Date("2026-12-26T22:50:01.000Z"));
-    const requestTime = Date.now();
-    const context = toolRoundContext(requestTime - 60_000, requestTime - 3 * 60_000);
-    // Default gap: 3 minutes is not enough, so no timestamp.
-    const def = build(undefined, lite, { key: "lite" }, context);
-    expect(JSON.stringify(def.body.messages)).not.toContain("Current time (UTC)");
-    // A 2-minute gap refreshes it.
-    const custom = build({ env: { QODER_REQUEST_TIME_GAP_MINUTES: "2" } }, lite, { key: "lite" }, context);
-    const messages = custom.body.messages as Array<{ role: string; content: unknown }>;
-    expect(messages.at(-1)).toMatchObject({ role: "user" });
+    const request = build();
+    expect(JSON.stringify(request.body.messages)).toContain("Current time (UTC): 2026-12-26T22:50:01Z");
   });
 });
 

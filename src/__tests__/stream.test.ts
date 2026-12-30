@@ -428,19 +428,13 @@ describe("streamQoder", () => {
     }
   });
 
-  it("disables delta coalescing when the interval is zero", async () => {
-    const previous = process.env.QODER_STREAM_DELTA_INTERVAL_MS;
-    process.env.QODER_STREAM_DELTA_INTERVAL_MS = "0";
-    try {
-      globalThis.fetch = mockFetch(
-        sseEnvelope(chunk({ content: "a" })) + sseEnvelope(chunk({ content: "b" })) + DONE_SSE,
-      );
-      const events = await consume(streamQoder(makeModel(), makeContext(), { apiKey: "fake" }));
-      expect(events.filter((event) => event.type === "text_delta")).toHaveLength(2);
-    } finally {
-      if (previous === undefined) delete process.env.QODER_STREAM_DELTA_INTERVAL_MS;
-      else process.env.QODER_STREAM_DELTA_INTERVAL_MS = previous;
-    }
+  it("preserves all text content when deltas are coalesced", async () => {
+    globalThis.fetch = mockFetch(
+      sseEnvelope(chunk({ content: "a" })) + sseEnvelope(chunk({ content: "b" })) + DONE_SSE,
+    );
+    const events = await consume(streamQoder(makeModel(), makeContext(), { apiKey: "fake" }));
+    const done = events.find((event) => event.type === "done") as { message: AssistantMessage };
+    expect(done.message.content).toEqual([{ type: "text", text: "ab" }]);
   });
 
   it("keeps many ordinary reasoning chunks intact without DSML markup", async () => {
@@ -459,34 +453,24 @@ describe("streamQoder", () => {
     expect(done.message.content).toEqual([{ type: "thinking", thinking: reasoning }]);
   });
 
-  it("coalesces a fast burst of reasoning deltas into a single event", async () => {
-    // A huge throttle window makes the coalescing deterministic: all consecutive
-    // reasoning deltas must merge until the next ordering boundary (thinking_end).
-    process.env.QODER_STREAM_DELTA_INTERVAL_MS = "100000";
-    try {
-      const reasoning = Array.from({ length: 200 }, (_, index) => `thought-${index} `).join("");
-      const sse =
-        Array.from({ length: 200 }, (_, index) => sseEnvelope(chunk({ reasoning_content: `thought-${index} ` }))).join(
-          "",
-        ) +
-        sseEnvelope(finishChunk("stop")) +
-        DONE_SSE;
-      globalThis.fetch = mockFetch(sse);
+  it("coalesces a fast burst of reasoning deltas", async () => {
+    const reasoning = Array.from({ length: 200 }, (_, index) => `thought-${index} `).join("");
+    const sse =
+      Array.from({ length: 200 }, (_, index) => sseEnvelope(chunk({ reasoning_content: `thought-${index} ` }))).join(
+        "",
+      ) +
+      sseEnvelope(finishChunk("stop")) +
+      DONE_SSE;
+    globalThis.fetch = mockFetch(sse);
 
-      const events = await consume(streamQoder(makeModel(), makeContext(), { apiKey: "fake", reasoning: "high" }));
-      const deltas = events.filter((event) => event.type === "thinking_delta");
-      const streamed = deltas.reduce((acc, event) => acc + ("delta" in event ? event.delta.length : 0), 0);
+    const events = await consume(streamQoder(makeModel(), makeContext(), { apiKey: "fake", reasoning: "high" }));
+    const deltas = events.filter((event) => event.type === "thinking_delta");
+    const streamed = deltas.reduce((acc, event) => acc + ("delta" in event ? event.delta.length : 0), 0);
 
-      // The host re-renders the whole block per delta, so the burst must not
-      // produce one event per chunk.
-      expect(deltas.length).toBeLessThanOrEqual(2);
-      expect(streamed).toBe(reasoning.length);
-
-      const done = events.find((event) => event.type === "done") as { message: AssistantMessage };
-      expect(done.message.content).toEqual([{ type: "thinking", thinking: reasoning }]);
-    } finally {
-      delete process.env.QODER_STREAM_DELTA_INTERVAL_MS;
-    }
+    expect(deltas.length).toBeLessThanOrEqual(2);
+    expect(streamed).toBe(reasoning.length);
+    const done = events.find((event) => event.type === "done") as { message: AssistantMessage };
+    expect(done.message.content).toEqual([{ type: "thinking", thinking: reasoning }]);
   });
 
   it("finishes a large buffered SSE response without a parser loop", async () => {
@@ -1013,40 +997,33 @@ describe("streamQoder", () => {
     expect(events.find((event) => event.type === "done")).toBeUndefined();
   });
 
-  it("aborts an idle SSE response and releases its reader", async () => {
-    const originalTimeout = process.env.QODER_STREAM_IDLE_TIMEOUT_MS;
-    process.env.QODER_STREAM_IDLE_TIMEOUT_MS = "10";
-    try {
-      let cancelled = false;
-      let bodyController: ReadableStreamDefaultController<Uint8Array> | undefined;
-      const body = new ReadableStream<Uint8Array>({
-        start(controller) {
-          bodyController = controller;
-        },
-        cancel() {
+  it("aborts a timed-out SSE response and releases its reader", async () => {
+    let cancelled = false;
+    let bodyController: ReadableStreamDefaultController<Uint8Array> | undefined;
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        bodyController = controller;
+      },
+      cancel() {
+        cancelled = true;
+      },
+    });
+    globalThis.fetch = vi.fn(async (_input, init) => {
+      init?.signal?.addEventListener(
+        "abort",
+        () => {
           cancelled = true;
+          bodyController?.error(init.signal?.reason);
         },
-      });
-      globalThis.fetch = vi.fn(async (_input, init) => {
-        init?.signal?.addEventListener(
-          "abort",
-          () => {
-            cancelled = true;
-            bodyController?.error(init.signal?.reason);
-          },
-          { once: true },
-        );
-        return new Response(body, { status: 200, headers: { "content-type": "text/event-stream" } });
-      }) as unknown as typeof fetch;
+        { once: true },
+      );
+      return new Response(body, { status: 200, headers: { "content-type": "text/event-stream" } });
+    }) as unknown as typeof fetch;
 
-      const events = await consume(streamQoder(makeModel(), makeContext(), { apiKey: "fake" }));
-      const error = events.find((event) => event.type === "error") as { error: AssistantMessage };
-      expect(error.error.errorMessage).toMatch(/idle timeout/);
-      expect(cancelled).toBe(true);
-    } finally {
-      if (originalTimeout === undefined) delete process.env.QODER_STREAM_IDLE_TIMEOUT_MS;
-      else process.env.QODER_STREAM_IDLE_TIMEOUT_MS = originalTimeout;
-    }
+    const events = await consume(streamQoder(makeModel(), makeContext(), { apiKey: "fake", timeoutMs: 20 }));
+    const error = events.find((event) => event.type === "error") as { error: AssistantMessage };
+    expect(error.error.errorMessage).toMatch(/timeout/);
+    expect(cancelled).toBe(true);
   });
 
   it("converts leaked DSML content into a tool call", async () => {

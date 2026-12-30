@@ -102,41 +102,30 @@ After login, `/model` (or `pi --list-models`) lists what that region offers.
 
 ### Credits settings (`/qoder-settings`)
 
-pi's `/settings` only edits pi's own settings; extensions expose theirs through a command. `/qoder-settings` opens a TUI menu (and also accepts non-interactive arguments):
+pi's `/settings` only edits pi's own settings; extensions expose theirs through a command. `/qoder-settings` opens a small menu with just the three Credit knobs (plus non-interactive arguments):
 
 ```text
 /qoder-settings
-/qoder-settings context 400000      # or: default | max (largest advertised tier)
+/qoder-settings context 400000      # or: default (catalog default tier)
 /qoder-settings output 32000        # max_tokens; default = 64000
 /qoder-settings reasoning none      # none (default) | last | all
-/qoder-settings stream-idle 60000   # max gap between chunks; default = 300000
-/qoder-settings stream-delta 100    # delta coalescing interval; default = 50
-/qoder-settings web off             # web_search / web_fetch tools; default = on
-/qoder-settings timestamp off       # UTC time at the request tail; default = on
-/qoder-settings timestamp-gap 10    # tool-round timestamp gap in minutes; default = 10
-/qoder-settings debug on            # verbose diagnostics to qoder-debug.log; default = off
 /qoder-settings show
 /qoder-settings reset
 ```
 
-The menu keeps the three Credit knobs at the top and groups the streaming/timestamp/diagnostic knobs under **Advanced…**. Every environment variable that is not a credential has a TUI counterpart, so a persistent setup needs no shell exports. Credentials stay out of the file: use `/login` or the PAT environment variables so secrets are not written to plaintext JSON.
-
-Values persist to `~/.pi/agent/qoder/qoder-settings.json` and apply immediately: the command re-registers the provider so pi picks up the new context window for compaction, and the request builder / stream read the same file per request. Precedence is **environment variable > settings file > plugin default**, so an env var still wins for a one-off invocation:
+Values persist to `~/.pi/agent/qoder/qoder-settings.json` (legacy/unknown keys are dropped on save) and apply immediately without a `/reload`:
 
 ```json
 {
   "contextWindow": 200000,
   "maxOutputTokens": 64000,
-  "replayReasoning": "none",
-  "streamIdleTimeoutMs": 120000,
-  "streamDeltaIntervalMs": 50,
-  "requestTimestamp": true,
-  "requestTimeGapMinutes": 10,
-  "debug": false
+  "replayReasoning": "none"
 }
 ```
 
-**Web tools.** `web_search` and `web_fetch` call Qoder's own search/fetch backends with your existing login (see [Web tools](#web-tools)) and are enabled by default; they cost nothing until the model actually calls one. Switch them off with the menu entry or `/qoder-settings web off` (or `QODER_WEB_TOOLS=0` for one invocation), and they leave the active tool set immediately — no `/reload` needed.
+Everything else follows fixed qodercli-aligned defaults: 120s first-payload / 300s stream-idle deadlines, 50ms delta coalescing, UTC request-tail timestamp (refreshed during tool rounds after 10 minutes), `session_type` `qodercli`/`qoderclicn`, and `web_search`/`web_fetch` registered by default (toggle them with pi's own tool controls).
+
+**Web tools.** `web_search` and `web_fetch` call Qoder's own search/fetch backends with your existing login (see [Web tools](#web-tools)) and cost nothing until the model actually calls one.
 
 **Reducing Credits.** Beyond choosing a cheaper model/effort level, pi-side levers are: keep the default context tier (earlier compaction means smaller prompts), keep reasoning replay off (or lower the output cap to 32K), and — for long sessions — start a fresh session or `/compact` manually instead of letting one conversation grow to hundreds of thousands of tokens.
 
@@ -152,22 +141,14 @@ The streamed response is normalized into pi thinking blocks regardless of how th
 
 ## Environment variables
 
-Every non-credential variable below can also be set persistently from `/qoder-settings`; the environment wins for a single invocation. Credential variables are intentionally not part of the settings file.
+Only credentials and the standard host directory variables are read from the environment (settings belong in `/qoder-settings` or `settings.json`, never duplicated as env vars):
 
 | Variable | Purpose |
 | --- | --- |
 | `QODER_API_KEY`, `QODER_PERSONAL_ACCESS_TOKEN`, `QODER_PAT` | Global PAT (first non-empty wins). |
 | `QODERCN_API_KEY`, `QODERCN_PERSONAL_ACCESS_TOKEN`, `QODERCN_PAT` | China PAT (first non-empty wins). |
-| `QODER_STREAM_IDLE_TIMEOUT_MS` | Max gap between streamed chunks before the reply is treated as stalled (default `300000` ms; qodercli's `bodyIdleTimeout`). The first byte has its own 120s budget, capped by this value. |
-| `QODER_STREAM_DELTA_INTERVAL_MS` | Minimum gap between streamed text/thinking deltas (default `50` ms). Higher values cut UI CPU on long responses. |
-| `QODER_MAX_OUTPUT_TOKENS` | Per-request `max_tokens` (default `64000`, max `131072`). Raise it only when a task genuinely needs long generations; output is the priciest token class. |
-| `QODER_CONTEXT_WINDOW` | Force the context window pi uses for every Qoder model (capped to the largest tier the catalog advertises). |
-| `QODER_CONTEXT_MAX` | `1` restores the old behavior of using the largest advertised context tier (more compacting headroom, more Credits). |
-| `QODER_REPLAY_REASONING` | `none` (default) drops prior thinking from the prompt, `last` keeps only the current tool round, `all` replays everything (qodercli behavior, most Credits). |
-| `QODER_DEBUG` | When set (or `/qoder-settings debug on`), append diagnostics for best-effort failures (catalog refresh, PAT exchange fallthrough, userinfo lookup, run finishing) to `~/.pi/agent/qoder/qoder-debug.log` (bounded to 128 KiB, oldest entries trimmed) instead of printing them in the TUI. Malformed SSE and token refresh failures are always surfaced as errors. |
-| `QODER_WEB_TOOLS` | `0`/`off` disables the `web_search` / `web_fetch` tools for this invocation (default: on). |
-| `QODER_REQUEST_TIMESTAMP` | `0`/`off` disables the UTC time message injected at the request tail (default: on). |
-| `QODER_REQUEST_TIME_GAP_MINUTES` | Minimum gap in minutes before refreshing the timestamp during a tool round (default `10`). |
+| `QODER_DEBUG` | Optional troubleshooting: set `QODER_DEBUG=1` to append best-effort diagnostics to `~/.pi/agent/qoder/qoder-debug.log` (bounded to 128 KiB). |
+| `PI_CODING_AGENT_DIR` | pi's standard override for the agent config/state directory. |
 
 ## Web tools
 
@@ -183,7 +164,7 @@ These are the same endpoints `qodercli` (1.2.7) uses for its `qoder` search prov
 - `web_search` accepts `query` plus optional `allowed_domains` / `blocked_domains`. Like qodercli, domains are validated locally (bare hostnames only), results are filtered again locally by hostname/subdomain, capped to the top **10** hits with snippets truncated to **1 000** characters, and backend `errorCode: 200` (empty result) is treated as zero hits.
 - `web_fetch` validates the URL (http/https only, no embedded credentials, http upgraded to https), returns the page as markdown (truncated at **50 000** characters like qodercli's direct mode), and caches pages in memory for 15 minutes (LRU, 64 entries). An optional `prompt` argument is echoed as a `Focus:` header so the calling model sees its extraction goal alongside the page text.
 
-Both are **enabled by default** and cost nothing until the model calls one. Disable them with `/qoder-settings web off` or `QODER_WEB_TOOLS=0`.
+Both are **enabled by default** and cost nothing until the model calls one. Manage them with pi's built-in tool controls if you do not want them active.
 
 ## How it works (protocol notes)
 

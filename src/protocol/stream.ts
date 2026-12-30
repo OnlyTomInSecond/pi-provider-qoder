@@ -16,15 +16,11 @@ import { getCachedModelConfig } from "../catalog.js";
 import { buildAuthHeaders, getMachineId } from "../cosy.js";
 import type { QoderProvider } from "../credits.js";
 import { fetchQoderJson, readResponseText, withAbort } from "../http.js";
-import {
-  resolveFirstPayloadTimeoutMs,
-  resolveStreamDeltaIntervalMs,
-  resolveStreamIdleTimeoutMs,
-} from "../qoder-settings.js";
+import { DEFAULT_FIRST_PAYLOAD_TIMEOUT_MS, DEFAULT_STREAM_IDLE_TIMEOUT_MS } from "../qoder-settings.js";
 import { getQoderChatURL, getQoderModeForProvider, getQoderQueueStatusURL, getQoderRegionConfig } from "../region.js";
 import { MAX_STREAM_BUFFER_LENGTH, yieldToEventLoop } from "../util.js";
 import { finishQoderRun } from "./business.js";
-import { DeltaCoalescer } from "./delta-coalescer.js";
+import { DELTA_FLUSH_INTERVAL_MS, DeltaCoalescer } from "./delta-coalescer.js";
 import { type DsmlParserEvent, DsmlToolCallParser } from "./dsml.js";
 import { qoderEncodeBodyAsync } from "./encoding.js";
 import { awaitQoderQueue, parseModelBusyRejection, QoderModelBusyError, resolveModelBusyLimits } from "./model-busy.js";
@@ -128,8 +124,7 @@ export function streamQoder(
     timestamp: Date.now(),
   };
 
-  const deltaIntervalMs = resolveStreamDeltaIntervalMs(options?.env);
-  const coalescer = new DeltaCoalescer(deltaIntervalMs, (event) => stream.push(event));
+  const coalescer = new DeltaCoalescer(DELTA_FLUSH_INTERVAL_MS, (event) => stream.push(event));
   const pushEvent = (event: QoderStreamEvent): void => coalescer.push(event);
   let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
   let response: Response | undefined;
@@ -239,11 +234,7 @@ export function streamQoder(
       // COSY headers and is not an attribution target, so host identity is not
       // applied here; model/request headers can still set a User-Agent.
       //
-      // Resolve the (optional) idle-timeout override once per request instead of
-      // re-reading process.env on every streamed chunk.
-      const idleTimeoutMs = resolveStreamIdleTimeoutMs(options?.env);
-      // A stalled body and a slow first byte use qodercli's two different budgets.
-      const firstPayloadTimeoutMs = resolveFirstPayloadTimeoutMs(options?.env);
+      // qodercli's two different budgets for a slow first byte vs a stalled body.
 
       const encodeAndSign = async (): Promise<{ body: Buffer; headers: Record<string, string> }> => {
         const bodyBytes = Buffer.from(JSON.stringify(payload));
@@ -295,7 +286,7 @@ export function streamQoder(
         output.usage = zeroUsage();
         sawModelOutput = false;
 
-        abortScope.startIdleWatch(idleTimeoutMs, firstPayloadTimeoutMs);
+        abortScope.startIdleWatch(DEFAULT_STREAM_IDLE_TIMEOUT_MS, DEFAULT_FIRST_PAYLOAD_TIMEOUT_MS);
 
         const fetchPromise = (options?.fetch ?? fetch)(chatURL, {
           method: "POST",

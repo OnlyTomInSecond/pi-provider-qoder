@@ -77,16 +77,13 @@ export function getQoderModeForProvider(providerID: string): QoderMode {
 
 /**
  * qodercli's `session_type` default: the CN build reports `qoderclicn`, the
- * global one `qodercli` (both overridable there through `QODER_SESSION_TYPE`,
- * which this plugin exposes as `QODER_SESSION_TYPE`/`QODERCN_SESSION_TYPE`).
+ * global one `qodercli`.
  *
  * The CN literal comes from the CN bundle's own `To`/`Air` constants
  * (`To=kS=!0; Air=To?"qoderclicn":"qodercli"`); `business.product` stays `cli`
  * in both builds — the CN build's `qoder_cli_cn` is its telemetry namespace.
  */
-export function getQoderSessionType(mode: QoderMode, env: NodeJS.ProcessEnv = process.env): string {
-  const override = (mode === "cn" ? env.QODERCN_SESSION_TYPE : env.QODER_SESSION_TYPE)?.trim();
-  if (override) return override;
+export function getQoderSessionType(mode: QoderMode): string {
   return mode === "cn" ? "qoderclicn" : "qodercli";
 }
 

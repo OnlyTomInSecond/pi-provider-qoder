@@ -5,7 +5,7 @@ import type { AssistantMessageEvent } from "@earendil-works/pi-ai";
  * re-layout the whole text/thinking block on every `message_update`, so
  * emitting one delta per SSE line makes rendering quadratic in the response
  * length. Coalescing deltas to ~20 pushes/second keeps the UI smooth while
- * bounding that render work. Override with QODER_STREAM_DELTA_INTERVAL_MS.
+ * bounding that render work.
  */
 export const DELTA_FLUSH_INTERVAL_MS = 50;
 

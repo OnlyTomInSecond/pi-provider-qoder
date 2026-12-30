@@ -197,16 +197,18 @@ describe("pi request contract", () => {
     expect(payload?.parameters).toMatchObject({ max_tokens: 4096, temperature: 0 });
   });
 
-  it("honors provider env over process env for delta coalescing", async () => {
-    vi.stubEnv("QODER_STREAM_DELTA_INTERVAL_MS", "999999");
+  it("coalesces deltas without losing text", async () => {
     const stream = streamQoder(model, context, {
       apiKey: "fake",
       fetch: vi.fn(async () => new Response(`${text("a")}${text("b")}data: [DONE]\n\n`)),
-      env: { QODER_STREAM_DELTA_INTERVAL_MS: "0" },
     });
     const events = [];
     for await (const event of stream) events.push(event);
-    expect(events.filter((event) => event.type === "text_delta")).toHaveLength(2);
+    const joined = events
+      .filter((event) => event.type === "text_delta")
+      .map((e) => (e as { delta: string }).delta)
+      .join("");
+    expect(joined).toBe("ab");
   });
 
   it("cleans up the response when onResponse throws", async () => {
@@ -251,14 +253,13 @@ describe("pi request contract", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
-  it("honors provider-scoped idle timeout while an injected body stalls", async () => {
-    vi.stubEnv("QODER_STREAM_IDLE_TIMEOUT_MS", "999999");
+  it("aborts when the provider stream stalls past timeoutMs", async () => {
     const cancel = vi.fn();
     const result = await run({
-      env: { QODER_STREAM_IDLE_TIMEOUT_MS: "10" },
+      timeoutMs: 20,
       fetch: vi.fn(async () => new Response(new ReadableStream({ cancel }))),
     });
-    expect(result.errorMessage).toContain("idle timeout");
+    expect(result.errorMessage).toContain("timeout");
     expect(cancel).toHaveBeenCalledTimes(1);
   });
 
@@ -295,11 +296,7 @@ describe("pi request contract", () => {
       return new Response(continued);
     }) as typeof globalThis.fetch;
 
-    const result = await run({
-      fetch,
-      env: { QODER_STREAM_IDLE_TIMEOUT_MS: "10" },
-      reasoning: "high",
-    });
+    const result = await run({ fetch, timeoutMs: 20, reasoning: "high" });
 
     expect(result.stopReason).toBe("stop");
     expect(result.content).toEqual([

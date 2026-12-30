@@ -7,7 +7,7 @@ import { debugLog } from "./debug.js";
 import { getQoderStatePath } from "./home.js";
 import { fetchQoderJson } from "./http.js";
 import { parseQoderPriceFactor } from "./protocol/usage.js";
-import { resolveContextWindowOverride, resolveMaxOutputTokens, resolvePreferMaxContext } from "./qoder-settings.js";
+import { resolveContextWindowOverride, resolveMaxOutputTokens } from "./qoder-settings.js";
 import { getQoderBaseUrl, getQoderModelListURL, getQoderRegionConfig, type QoderMode } from "./region.js";
 
 export const ZERO_COST = Object.freeze({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0 });
@@ -272,7 +272,7 @@ function makeModelDef(mode: QoderMode, fields: ModelDefFields): QoderModelDef {
     cost: ZERO_COST,
     maxTokens: resolveMaxOutputTokens(),
     ...fields,
-    // Explicit QODER_CONTEXT_WINDOW wins for static fallback entries too; live
+    // A configured contextWindow override wins for static fallback entries; live
     // entries already resolved it in contextWindowFromCatalog().
     contextWindow: resolveContextWindowOverride() ?? fields.contextWindow,
   };
@@ -533,23 +533,18 @@ function contextTiers(entry: QoderModelEntry): Array<{ tokens: number; isDefault
  * session until ~984K tokens before pi compacted, and every intermediate round
  * re-sent that prompt.
  *
- * Opt-outs (env or `/qoder-settings`):
- *   contextWindow=<tokens>  force a window (capped to the largest tier)
- *   useMaxContext / QODER_CONTEXT_MAX=1   legacy: largest advertised tier
+ * Opt-out: `/qoder-settings context <tokens>` forces a window (capped to the
+ * largest tier).
  *
  * Without `context_config`, the advertised `max_input_tokens` is the best
  * known limit; DEFAULT_CONTEXT_WINDOW is the last resort.
  */
-export function contextWindowFromCatalog(
-  entry: QoderModelEntry,
-  env?: Readonly<Record<string, string | undefined>>,
-): number {
+export function contextWindowFromCatalog(entry: QoderModelEntry): number {
   const tiers = contextTiers(entry);
   const largest = tiers[tiers.length - 1]?.tokens;
 
-  const forced = resolveContextWindowOverride(env);
+  const forced = resolveContextWindowOverride();
   if (forced !== undefined) return largest !== undefined ? Math.min(forced, largest) : forced;
-  if (resolvePreferMaxContext(env) && largest !== undefined) return largest;
 
   const defaultTier = tiers.find((tier) => tier.isDefault)?.tokens;
   if (defaultTier !== undefined) return defaultTier;
@@ -663,7 +658,7 @@ async function fetchAndCacheModelList(
       }
       // Use the catalog's own default tier (e.g. 200K when 200K/400K/1M are
       // offered) so pi compacts at the prompt size Qoder actually charges for.
-      // QODER_CONTEXT_WINDOW / QODER_CONTEXT_MAX opt into something larger.
+      // `/qoder-settings context <tokens>` opts into a larger tier.
       const ctxLen = contextWindowFromCatalog(entry);
       const isVL = !!entry.is_vl;
       const isReasoning = !!entry.is_reasoning || !!entry.thinking_config;
