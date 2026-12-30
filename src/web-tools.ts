@@ -53,6 +53,7 @@ const MAX_FETCH_CHARS = 50_000;
 const MAX_HITS = 10;
 const MAX_SNIPPET_CHARS = 1_000;
 const FETCH_TIMEOUT_MS = 20_000;
+const MAX_REDIRECTS = 10;
 const FETCH_CACHE_TTL_MS = 15 * 60_000;
 
 const fetchCache = new LruMap<string, { page: { content: string; title?: string }; expiresAt: number }>(64);
@@ -166,6 +167,114 @@ function validateFetchUrl(raw: string): string {
   // qodercli upgrades plain HTTP to HTTPS before fetching.
   if (parsed.protocol === "http:") parsed.protocol = "https:";
   return parsed.toString();
+}
+
+/** Cross-origin redirect is not followed silently; the model gets the new URL. */
+class CrossOriginRedirectError extends Error {
+  constructor(readonly target: string) {
+    super(`Cross-origin redirect to ${target}. Call web_fetch again with that URL if you want to follow it.`);
+  }
+}
+
+function sameOriginish(a: string, b: string): boolean {
+  try {
+    const ua = new URL(a);
+    const ub = new URL(b);
+    const host = (u: URL) => u.hostname.replace(/^www\./, "").toLowerCase();
+    return ua.protocol === ub.protocol && ua.port === ub.port && host(ua) === host(ub);
+  } catch {
+    return false;
+  }
+}
+
+/** Decode the handful of HTML entities that matter in prose. */
+function decodeEntities(text: string): string {
+  return text
+    .replace(/&nbsp;/gi, " ")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/&amp;/gi, "&")
+    .replace(/&#(\d+);/g, (_, code: string) => String.fromCharCode(Number(code)));
+}
+
+/** Lightweight, dependency-free HTML to Markdown for direct fetches. */
+export function htmlToMarkdown(html: string): { content: string; title?: string } {
+  const rawTitle = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1];
+  const title = rawTitle ? decodeEntities(rawTitle).trim() || undefined : undefined;
+  let out = html
+    .replace(/<!--[\s\S]*?-->/g, "")
+    .replace(/<head\b[\s\S]*?<\/head\s*>/gi, "")
+    .replace(/<(script|style|noscript|svg|template)\b[\s\S]*?<\/\1\s*>/gi, "")
+    .replace(/<h([1-6])\b[^>]*>([\s\S]*?)<\/h\1\s*>/gi, (_, level: string, text: string) => {
+      const clean = text.replace(/<[^>]+>/g, "").trim();
+      return clean ? `\n\n${"#".repeat(Number(level))} ${clean}\n\n` : "\n\n";
+    })
+    .replace(/<a\b[^>]*href=["']([^"']*)["'][^>]*>([\s\S]*?)<\/a\s*>/gi, (_, href: string, text: string) => {
+      const label = text.replace(/<[^>]+>/g, "").trim();
+      return href && !/^javascript:/i.test(href) && label ? `[${label}](${href})` : label;
+    })
+    .replace(/<li\b[^>]*>/gi, "\n- ")
+    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<\/?(p|div|section|article|ul|ol|pre|blockquote|tr|table)\b[^>]*>/gi, "\n\n")
+    .replace(/<[^>]+>/g, "");
+  out = decodeEntities(out)
+    .split("\n")
+    .map((line) => line.replace(/[ \t]+/g, " ").trim())
+    .join("\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+  return { content: out, title };
+}
+
+/**
+ * qodercli's default WebFetch path (`zAg`): fetch the URL directly from this
+ * machine instead of through Qoder's gateway. Follows same-origin redirects
+ * (up to 10); cross-origin redirects are returned to the model as URLs.
+ */
+export async function fetchPageDirect(
+  rawUrl: string,
+  signal?: AbortSignal,
+): Promise<{ content: string; title?: string }> {
+  let url = validateFetchUrl(rawUrl);
+  const timeout = AbortSignal.timeout(FETCH_TIMEOUT_MS);
+  for (let hop = 0; ; hop++) {
+    const response = await fetch(url, {
+      method: "GET",
+      redirect: "manual",
+      headers: { Accept: "text/markdown, text/html, */*", "User-Agent": "pi-provider-qoder" },
+      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+    });
+    if ([301, 302, 307, 308].includes(response.status)) {
+      await response.body?.cancel().catch(() => {});
+      const location = response.headers.get("location");
+      if (!location) throw new Error(`WebFetch redirect (${response.status}) had no Location header.`);
+      const next = new URL(location, url).toString();
+      if (!sameOriginish(url, next)) throw new CrossOriginRedirectError(next);
+      if (hop >= MAX_REDIRECTS) throw new Error(`WebFetch exceeded ${MAX_REDIRECTS} redirects for ${rawUrl}.`);
+      url = validateFetchUrl(next);
+      continue;
+    }
+    if (response.status < 200 || response.status >= 300) {
+      await response.body?.cancel().catch(() => {});
+      throw new Error(`WebFetch HTTP ${response.status} for ${url}.`);
+    }
+    const text = await response.text();
+    const contentType = response.headers.get("content-type") ?? "";
+    let page =
+      contentType.includes("html") || /^\s*<(!doctype|html)\b/i.test(text)
+        ? htmlToMarkdown(text)
+        : { content: text.slice(0, MAX_FETCH_CHARS).trim() };
+    if (!page.content.trim()) throw new Error(`WebFetch returned no content for ${url}.`);
+    if (page.content.length > MAX_FETCH_CHARS) {
+      page = {
+        ...page,
+        content: `${page.content.slice(0, MAX_FETCH_CHARS)}\n\n[truncated at ${MAX_FETCH_CHARS} characters]`,
+      };
+    }
+    return page;
+  }
 }
 
 /** The region whose credentials pay for the call: the active model's, else global. */
@@ -335,7 +444,7 @@ export function registerQoderWebTools(pi: ExtensionAPI): readonly string[] {
     name: "web_fetch",
     label: "Web Fetch",
     description: "Fetch one URL and return its page content as markdown.",
-    promptSnippet: "Fetch a web page's content (Qoder WebFetch) when a search snippet is not enough",
+    promptSnippet: "Fetch a web page's content when a search snippet is not enough",
     promptGuidelines: [
       "Use web_fetch when a search result is not enough and the full page is needed, and cite the URL as a markdown link.",
     ],
@@ -346,27 +455,35 @@ export function registerQoderWebTools(pi: ExtensionAPI): readonly string[] {
       const url = validateFetchUrl(rawUrl);
       const cached = fetchCache.get(url);
       let page: { content: string; title?: string };
+      let via: "direct" | "remote" = "direct";
       if (cached && cached.expiresAt > Date.now()) {
         page = cached.page;
       } else {
-        const mode = regionMode(ctx);
-        const response = await postCenter(
-          ctx,
-          mode,
-          getQoderWebFetchURL(mode),
-          // qodercli's own WebFetch arguments: markdown only, 14s server-side budget.
-          { url, maxAge: 0, timeout: 14_000, formats: ["markdown"] },
-          signal,
-          FETCH_TIMEOUT_MS,
-        );
-        page = parseFetchedPage(response, url);
+        try {
+          page = await fetchPageDirect(url, signal);
+        } catch (error) {
+          signal?.throwIfAborted();
+          if (error instanceof CrossOriginRedirectError) throw error;
+          // Fallback to Qoder's cloud fetcher for pages local direct fetch cannot read.
+          via = "remote";
+          const mode = regionMode(ctx);
+          const response = await postCenter(
+            ctx,
+            mode,
+            getQoderWebFetchURL(mode),
+            { url, maxAge: 0, timeout: 14_000, formats: ["markdown"] },
+            signal,
+            FETCH_TIMEOUT_MS,
+          );
+          page = parseFetchedPage(response, url);
+        }
         fetchCache.set(url, { page, expiresAt: Date.now() + FETCH_CACHE_TTL_MS });
       }
       const hint = (params as WebFetchArgs).prompt?.trim();
       const heading = `${page.title ? `# ${page.title}\n\n` : ""}Source: ${url}${hint ? `\nFocus: ${hint}` : ""}\n\n`;
       return {
         content: [{ type: "text" as const, text: `${heading}${page.content}` }],
-        details: { url, title: page.title, length: page.content.length },
+        details: { url, title: page.title, length: page.content.length, via },
       };
     },
   });

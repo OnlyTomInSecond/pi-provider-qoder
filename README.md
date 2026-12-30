@@ -31,7 +31,7 @@ Inside pi:
 - **Live model catalog** — fetched from the authenticated Qoder `/model/list` endpoint and cached per region.
 - **Effort-aware thinking** — pi's thinking levels are mapped onto each model's `enable_thinking` / `reasoning_effort` support.
 - **Agentic tool use** — native tool calls, plus DSML markup embedded in the text stream, parsed into clean `toolCall` blocks.
-- **Web search and fetch** — Qoder's own `WebSearch`/`WebFetch` backends as the `web_search` / `web_fetch` pi tools, so any model can search the web and read a page using your Qoder login.
+- **Web search and fetch** — `web_search` (Qoder's `WebSearch` backend, executed locally like qodercli) and `web_fetch` (local direct fetch like qodercli's default, with Qoder's fetch backend as fallback) for any pi model.
 - **Robust streaming** — handles Qoder's double-`[DONE]` SSE envelope, hidden `<thinking>` markup, idle timeouts with one transparent continuation from the partial assistant output, and orphaned/compacted tool history.
 - **Usage reporting (host-dependent)** — exposes a `fetchUsage` OAuth hook that reads Qoder's Credits quota (user quota + org resource package). Hosts that consume the hook (OMP-style) can surface it; stock pi has no usage hook, so nothing extra is shown there.
 - **WAF bypass / COSY signatures** — every request is signed with the same RSA/AES machine-bound headers Qoder expects.
@@ -125,7 +125,7 @@ Values persist to `~/.pi/agent/qoder/qoder-settings.json` (legacy/unknown keys a
 
 Everything else follows fixed qodercli-aligned defaults: 120s first-payload / 300s stream-idle deadlines, 50ms delta coalescing, UTC request-tail timestamp (refreshed during tool rounds after 10 minutes), `session_type` `qodercli`/`qoderclicn`, and `web_search`/`web_fetch` registered by default (toggle them with pi's own tool controls).
 
-**Web tools.** `web_search` and `web_fetch` call Qoder's own search/fetch backends with your existing login (see [Web tools](#web-tools)) and cost nothing until the model actually calls one.
+**Web tools.** `web_search` uses Qoder's search backend with your existing login; `web_fetch` fetches URLs directly from your machine first (falling back to Qoder's fetch backend when local fetch fails). Both cost nothing until the model actually calls one.
 
 **Reducing Credits.** Beyond choosing a cheaper model/effort level, pi-side levers are: keep the default context tier (earlier compaction means smaller prompts), keep reasoning replay off (or lower the output cap to 32K), and — for long sessions — start a fresh session or `/compact` manually instead of letting one conversation grow to hundreds of thousands of tokens.
 
@@ -152,17 +152,15 @@ Only credentials and the standard host directory variables are read from the env
 
 ## Web tools
 
-The extension registers two pi tools that use **Qoder's own search backends**, so any model in pi (not only Qoder's) can search and read the web with your existing Qoder login — no extra API key:
+The extension registers two local pi tools (executed by pi in-process, like qodercli's tools) so any model in pi can search and read the web — no extra API key:
 
-| Tool | Qoder endpoint |
+| Tool | How it runs |
 | --- | --- |
-| `web_search` | `POST /algo/api/v1/webSearch/oneSearch?Encode=1` on the region's `center` service |
-| `web_fetch` | `POST /algo/api/v1/webFetch?Encode=1` on the region's `center` service |
+| `web_search` | `POST /algo/api/v1/webSearch/oneSearch?Encode=1` on Qoder's region `center` service (COSY-signed, `{payload, encodeVersion: "1"}`) — the exact backend and local tool-execution model qodercli's `WebSearch` uses |
+| `web_fetch` | **Local direct HTTP GET** from your machine first (qodercli's default `zAg` path for non-enterprise accounts), falling back to `POST /algo/api/v1/webFetch?Encode=1` on Qoder's `center` service only if the direct fetch fails |
 
-These are the same endpoints `qodercli` (1.2.7) uses for its `qoder` search provider and remote WebFetch content provider: `{ payload: JSON.stringify(...), encodeVersion: "1" }`, COSY-signed with the account's job token, using the `qoder` or `qoder-cn` credentials of the model that is currently active, with `X-Session-ID` / `request_set_id` forwarded from the pi session.
-
-- `web_search` accepts `query` plus optional `allowed_domains` / `blocked_domains`. Like qodercli, domains are validated locally (bare hostnames only), results are filtered again locally by hostname/subdomain, capped to the top **10** hits with snippets truncated to **1 000** characters, and backend `errorCode: 200` (empty result) is treated as zero hits.
-- `web_fetch` validates the URL (http/https only, no embedded credentials, http upgraded to https), returns the page as markdown (truncated at **50 000** characters like qodercli's direct mode), and caches pages in memory for 15 minutes (LRU, 64 entries). An optional `prompt` argument is echoed as a `Focus:` header so the calling model sees its extraction goal alongside the page text.
+- `web_search` accepts `query` plus optional `allowed_domains` / `blocked_domains`. Like qodercli, domains are validated locally (bare hostnames only), results are filtered again locally by hostname/subdomain, capped to the top **10** hits with snippets truncated to **1 000** characters, and backend `errorCode: 200` (empty result) is treated as zero hits. Session IDs (`X-Session-ID`, `request_set_id`) are forwarded from the pi session.
+- `web_fetch` validates the URL (http/https only, no embedded credentials, http upgraded to https), follows same-origin redirects (up to 10) and returns cross-origin redirects to the model instead of silently following them, converts HTML to Markdown locally (dependency-free), truncates to **50 000** characters, and caches pages in memory for 15 minutes (LRU, 64 entries). An optional `prompt` argument is echoed as a `Focus:` header.
 
 Both are **enabled by default** and cost nothing until the model calls one. Manage them with pi's built-in tool controls if you do not want them active.
 
