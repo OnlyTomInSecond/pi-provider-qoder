@@ -5,12 +5,13 @@ import { normalizeContext } from "@earendil-works/pi-ai";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { clearQoderModelsMemCache } from "../catalog.js";
 import type { QoderUsage } from "../credits.js";
-import { streamQoder } from "../protocol/stream.js";
+import { STREAM_DRAIN_TIMEOUT_MS, streamQoder } from "../protocol/stream.js";
 import {
   chunk,
   consume,
   DONE_SSE,
   decodeQoderBody,
+  FINISH_SSE,
   finishChunk,
   makeContext,
   makeModel,
@@ -404,7 +405,7 @@ describe("streamQoder", () => {
         await vi.advanceTimersByTimeAsync(50);
         expect(events.filter((event) => event.type.endsWith("_delta"))).toHaveLength(1);
         expect(events.some((event) => event.type === "done")).toBe(false);
-        controller.enqueue(new TextEncoder().encode(DONE_SSE));
+        controller.enqueue(new TextEncoder().encode(DONE_SSE + FINISH_SSE));
         await task;
         expect(vi.getTimerCount()).toBe(0);
       } finally {
@@ -417,7 +418,7 @@ describe("streamQoder", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
     try {
       globalThis.fetch = mockFetch(
-        sseEnvelope(chunk({ content: "tail" })) + (ending === "done" ? DONE_SSE : "data: {broken\n\n"),
+        sseEnvelope(chunk({ content: "tail" })) + (ending === "done" ? DONE_SSE + FINISH_SSE : "data: {broken\n\n"),
       );
       const events = await consume(streamQoder(makeModel(), makeContext(), { apiKey: "fake" }));
       expect(events.at(-1)?.type).toBe(ending);
@@ -887,7 +888,11 @@ describe("streamQoder", () => {
     // The read loop used to keep awaiting reader.read() until the socket went
     // away, so a fully streamed reply never produced a done event and the
     // agent appeared to hang with no error.
-    const sse = sseEnvelope(chunk({ content: "OK", role: "assistant" })) + sseEnvelope(finishChunk("stop")) + DONE_SSE;
+    const sse =
+      sseEnvelope(chunk({ content: "OK", role: "assistant" })) +
+      sseEnvelope(finishChunk("stop")) +
+      DONE_SSE +
+      FINISH_SSE;
     let cancelled = false;
     const body = new ReadableStream<Uint8Array>({
       start(controller) {
@@ -915,9 +920,33 @@ describe("streamQoder", () => {
     expect(cancelled).toBe(true);
   });
 
+  it("cancels the body when the closing finish frame never arrives", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    try {
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode(sseEnvelope(chunk({ content: "OK" })) + DONE_SSE));
+        },
+      });
+      globalThis.fetch = vi.fn(
+        async () => new Response(body, { status: 200, headers: { "content-type": "text/event-stream" } }),
+      ) as unknown as typeof fetch;
+
+      const task = consume(streamQoder(makeModel(), makeContext(), { apiKey: "fake" }));
+      for (let i = 0; i < 5; i++) await new Promise<void>((resolve) => setImmediate(resolve));
+      await vi.advanceTimersByTimeAsync(STREAM_DRAIN_TIMEOUT_MS);
+      const events = await task;
+
+      expect(events.at(-1)?.type).toBe("done");
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("finishes on a bare 'data: [DONE]' line with the body left open", async () => {
     // Same sentinel, unwrapped.
-    const sse = `${sseEnvelope(chunk({ content: "hi", role: "assistant" }))}data: [DONE]\n\n`;
+    const sse = `${sseEnvelope(chunk({ content: "hi", role: "assistant" }))}data: [DONE]\n\n${FINISH_SSE}`;
     const body = new ReadableStream<Uint8Array>({
       start(controller) {
         controller.enqueue(new TextEncoder().encode(sse));

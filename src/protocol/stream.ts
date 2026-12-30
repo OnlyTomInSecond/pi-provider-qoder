@@ -38,6 +38,8 @@ import { applyQoderUsage } from "./usage.js";
 export { parseModelBusyRejection } from "./model-busy.js";
 
 const SSE_LINES_PER_YIELD = 32;
+/** Bound on waiting for the post-`[DONE]` closing frame before cancelling the body. */
+export const STREAM_DRAIN_TIMEOUT_MS = 1_000;
 type QoderStreamEvent = Parameters<AssistantMessageEventStream["push"]>[0];
 
 /** Longest reasoning tail kept for the degenerate-turn check (trailing markup only). */
@@ -407,17 +409,37 @@ export function streamQoder(
           for (const event of dsmlParser.processChunk(content)) processDsmlEvent(event, fromReasoning);
         };
 
-        // `data: [DONE]` is the end of the response. Break the read loop too, not
-        // just the line loop: Qoder's gateway keeps the HTTP body open after the
-        // sentinel, so waiting for `done` from reader.read() hung until the
-        // server or the OS eventually closed the socket. The full reply had
-        // already been streamed by then, so the agent looked stuck with no error.
+        // `data: [DONE]` ends the model output, but the gateway's closing
+        // `event:finish` timing frame follows on the same connection (often in
+        // the same chunk). Cancelling the body at the sentinel left that frame
+        // in flight, so the kernel answered it with RST. Keep reading until the
+        // finish frame or EOF, bounded so a gateway that keeps the body open
+        // still completes instead of hanging.
         let sawDone = false;
+        let sawFinishFrame = false;
+        let drainDeadline = 0;
         let linesSinceYield = 0;
         let eventName: string | undefined;
 
-        while (!sawDone) {
-          const { done, value } = await withAbort(reader.read(), abortScope.signal);
+        while (!(sawDone && sawFinishFrame)) {
+          let next: ReadableStreamReadResult<Uint8Array> | undefined;
+          if (sawDone) {
+            const remaining = drainDeadline - Date.now();
+            if (remaining <= 0) break;
+            let timer: ReturnType<typeof setTimeout> | undefined;
+            const timeout = new Promise<undefined>((resolve) => {
+              timer = setTimeout(() => resolve(undefined), remaining);
+            });
+            try {
+              next = await withAbort(Promise.race([reader.read(), timeout]), abortScope.signal);
+            } finally {
+              if (timer) clearTimeout(timer);
+            }
+          } else {
+            next = await withAbort(reader.read(), abortScope.signal);
+          }
+          if (!next) break;
+          const { done, value } = next;
           throwIfAborted();
           if (!done) abortScope.resetIdle();
 
@@ -447,6 +469,13 @@ export function streamQoder(
               continue;
             }
 
+            if (sawDone) {
+              // Only the closing finish frame is expected after the sentinel.
+              if (eventName === "finish" && line.startsWith("data:")) sawFinishFrame = true;
+              if (line.startsWith("data:")) eventName = undefined;
+              continue;
+            }
+
             // Yield every N lines to keep the event loop responsive. The flush
             // inside is throttled by DELTA_FLUSH_INTERVAL_MS, so a fast stream
             // coalesces deltas instead of re-rendering once per SSE line.
@@ -464,7 +493,9 @@ export function streamQoder(
               eventName = undefined;
               if (decoded.type === "done") {
                 sawDone = true;
-                break;
+                drainDeadline = Date.now() + STREAM_DRAIN_TIMEOUT_MS;
+                eventName = undefined;
+                continue;
               }
               if (decoded.type === "empty") continue;
 

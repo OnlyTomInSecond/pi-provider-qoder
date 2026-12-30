@@ -30,6 +30,9 @@ export function sseEnvelope(body: unknown, statusCodeValue = 200, statusCode = "
 
 export const DONE_SSE = sseEnvelope("[DONE]");
 
+/** The gateway's closing timing frame, sent after `[DONE]` on the same body. */
+export const FINISH_SSE = 'event:finish\ndata:{"firstTokenDuration":1,"totalDuration":1,"serverDuration":1}\n\n';
+
 /**
  * URL of the run's closing BUSINESS_FINISH event. A stream posts it after its last
  * model request, so transcripts that inspect raw fetch calls must ignore it.
