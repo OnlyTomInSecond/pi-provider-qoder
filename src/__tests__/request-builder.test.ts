@@ -289,6 +289,15 @@ describe("model_config parity", () => {
     expect(body.parameters).toMatchObject({ enable_thinking: false });
     expect(body.model_config).toMatchObject({ is_reasoning: false });
   });
+  it("marks effort-capable entries reasoning even when catalog is_reasoning is false", () => {
+    const { body } = build({ reasoning: "high" }, ultimate, {
+      key: "kmodel_latest",
+      is_reasoning: false,
+      thinking_config: { enabled: { efforts: { low: {}, high: { is_default: true } } } },
+    });
+    expect(body.parameters).toMatchObject({ enable_thinking: true, reasoning_effort: "high" });
+    expect(body.model_config).toMatchObject({ is_reasoning: true });
+  });
 });
 describe("region-specific session identity", () => {
   // The two official bundles post the same body except for `session_type`: the

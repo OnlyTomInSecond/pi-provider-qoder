@@ -207,6 +207,21 @@ function buildParameters(
  * `is_reasoning` is decided by the caller, because the gateway routes a model as
  * reasoning-enabled from this flag and it must agree with `enable_thinking`.
  */
+
+/**
+ * qodercli's `Lm.isEnabled(model, config)`: reasoning capability is true when
+ * either `is_reasoning` is set or `thinking_config` advertises non-`none`
+ * efforts, and the wire `model_config.is_reasoning` is that capability ANDed
+ * with the request's thinking switch. Some catalog entries (e.g. Kimi-Pro on
+ * `kmodel_latest`) publish `is_reasoning: false` alongside effort levels; ANDing
+ * with `modelConfig.is_reasoning` alone marked those requests non-reasoning
+ * while still sending `enable_thinking: true`.
+ */
+function isReasoningSupported(modelConfig: QoderModelEntry): boolean {
+  if (modelConfig.is_reasoning) return true;
+  const efforts = modelConfig.thinking_config?.enabled?.efforts;
+  return !!efforts && Object.keys(efforts).some((effort) => effort !== "none");
+}
 function projectQoderModelConfig(
   modelConfig: QoderModelEntry,
   options: { isReasoning: boolean },
@@ -288,6 +303,7 @@ export function buildQoderChatRequest(input: QoderChatRequestInput): QoderChatRe
   const currentTools = currentSystem?.toolsAdded ?? flatContext.tools ?? [];
   const toolsRaw = currentTools.length > 0 ? transformTools(currentTools) : undefined;
   const { parameters, thinkingEnabled } = buildParameters(model, modelConfig, options);
+  const reasoningActive = thinkingEnabled && isReasoningSupported(modelConfig);
   // qodercli 1.2.7 sends preserve_thinking alongside reasoning_content; tell
   // the gateway explicitly whether prior thinking is part of this prompt.
   parameters.preserve_thinking = replayReasoning !== "none";
@@ -358,7 +374,7 @@ export function buildQoderChatRequest(input: QoderChatRequestInput): QoderChatRe
         context: [],
         modelConfig: {
           key: qoderModel,
-          is_reasoning: thinkingEnabled && !!modelConfig.is_reasoning,
+          is_reasoning: reasoningActive,
         },
         originalContent: lastUserText,
       },
@@ -369,7 +385,7 @@ export function buildQoderChatRequest(input: QoderChatRequestInput): QoderChatRe
     // (context_config, thinking_config, enable, price_factor) are not part of the
     // client's wire shape, and is_reasoning must agree with enable_thinking.
     model_config: projectQoderModelConfig(modelConfig, {
-      isReasoning: thinkingEnabled && !!modelConfig.is_reasoning,
+      isReasoning: reasoningActive,
     }),
     // Stable per run: same id/name/begin_at across the run's requests; stage
     // advances init -> start -> processing like qodercli's lifecycle.
