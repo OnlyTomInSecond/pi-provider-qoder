@@ -2,7 +2,7 @@ import type { AssistantMessage, AssistantMessageEventStream, JsonObject, ToolCal
 import * as piAi from "@earendil-works/pi-ai";
 import { repairJsonEscapes } from "./json-repair.js";
 
-export type ToolCallStreamEvent = Parameters<AssistantMessageEventStream["push"]>[0];
+type ToolCallStreamEvent = Parameters<AssistantMessageEventStream["push"]>[0];
 
 /**
  * A finished tool call's parsed arguments, plus pi's post-1.2.0 diagnostic.

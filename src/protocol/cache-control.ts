@@ -20,7 +20,7 @@
 const MARKABLE_PART_TYPES = new Set(["text", "image_url"]);
 
 /** The subset of a wire message this module needs. */
-export interface CacheMarkerMessage {
+interface CacheMarkerMessage {
   role: string;
   content?: unknown;
   /** qodercli repeats an image-bearing parts array under both keys. */

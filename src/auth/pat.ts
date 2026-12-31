@@ -6,7 +6,7 @@ import { getQoderExchangeURL, getQoderRegionConfig, getQoderUserInfoURL, type Qo
 import { resolveTokenExpiry, TOKEN_EXPIRY_SAFETY_MS } from "./expiry.js";
 import { encodePatRefresh } from "./refresh.js";
 
-export interface PatExchangeResult {
+interface PatExchangeResult {
   /** Short-lived job token (jt-...) used for auth + COSY signatures. */
   jobToken: string;
   /** Job refresh token (jrt-...), if returned. */

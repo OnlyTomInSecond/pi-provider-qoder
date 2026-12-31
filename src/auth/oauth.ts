@@ -39,19 +39,6 @@ export function cacheQoderIdentityForTest(key: string, creds: QoderCredentials):
   cacheIdentity(key, creds);
 }
 
-/** Current size of the identity memo. Exposed for tests only. */
-export function getQoderIdentityCacheSizeForTest(): number {
-  return identityCache.size;
-}
-
-/** Whether the identity memo contains `key`. Exposed for tests only. */
-export function hasQoderIdentityForTest(key: string): boolean {
-  return identityCache.has(key);
-}
-
-/** Maximum identities kept in the memo. Exposed for tests only. */
-export const MAX_IDENTITY_CACHE_FOR_TEST = MAX_IDENTITY_CACHE;
-
 /** Clear process-memory identities. Authentication storage is never memoized here. */
 export function clearQoderAuthMemCache(): void {
   identityCache.clear();

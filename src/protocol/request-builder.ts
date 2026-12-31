@@ -80,7 +80,7 @@ function resolveSessionID(
     : `qoder-session-${stableHash("qoder-session", userID, qoderModel, supplied)}`;
 }
 
-export interface QoderChatRequestInput {
+interface QoderChatRequestInput {
   model: Model<Api>;
   context: TranscriptContext;
   options?: SimpleStreamOptions;
@@ -90,7 +90,7 @@ export interface QoderChatRequestInput {
   identity: QoderIdentity;
 }
 
-export interface QoderChatRequest {
+interface QoderChatRequest {
   /** Logical JSON payload seen by `onPayload` and COSY signing. */
   body: Record<string, unknown>;
   /** Upstream model key sent to the gateway (`model_config.key`). */
@@ -207,7 +207,7 @@ function buildParameters(
  * `is_reasoning` is decided by the caller, because the gateway routes a model as
  * reasoning-enabled from this flag and it must agree with `enable_thinking`.
  */
-export function projectQoderModelConfig(
+function projectQoderModelConfig(
   modelConfig: QoderModelEntry,
   options: { isReasoning: boolean },
 ): Record<string, unknown> {

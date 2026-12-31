@@ -122,7 +122,7 @@ export function stripThinkingTags(text: string): string {
 
 type Phase = "text" | "thinking";
 
-export interface ThinkingTagParserOptions {
+interface ThinkingTagParserOptions {
   /**
    * When false the content stream is plain text: tag detection is skipped and
    * every chunk is appended to the current text block. Used when the host

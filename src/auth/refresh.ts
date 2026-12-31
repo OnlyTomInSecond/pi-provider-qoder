@@ -40,7 +40,7 @@ export function encodeDeviceRefresh(refreshToken: string, userID: string, machin
   return [DEVICE_REFRESH_PREFIX, refreshToken, userID, machineID].join("|");
 }
 
-export type QoderRefresh =
+type QoderRefresh =
   | {
       kind: "pat";
       /** Personal Access Token to re-exchange for a job token. */

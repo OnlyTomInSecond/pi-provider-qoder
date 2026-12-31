@@ -54,7 +54,7 @@ export interface QoderRunBusiness {
  * model request, `processing` on every later one, plus the terminal
  * `complete`/`abort`/`error` set by the run's closing BUSINESS_FINISH event.
  */
-export type QoderRunStage = "init" | "start" | "processing" | QoderRunTerminalStage;
+type QoderRunStage = "init" | "start" | "processing" | QoderRunTerminalStage;
 /** Stages a finished run may end in. */
 export type QoderRunTerminalStage = "complete" | "abort" | "error";
 
@@ -140,7 +140,7 @@ function advanceStage(business: QoderRunBusiness): void {
   else if (business.stage === "start") business.stage = "processing";
 }
 
-export interface QoderRunRequest {
+interface QoderRunRequest {
   mode: string;
   model: string;
   sessionId: string;
@@ -153,7 +153,7 @@ export interface QoderRunRequest {
   product: string;
 }
 
-export interface QoderRunIdentity {
+interface QoderRunIdentity {
   /** Stable for every model request that belongs to the same agentic run. */
   requestSetId: string;
   /** Run-scoped business object, stable id/name/begin_at with advancing stage. */

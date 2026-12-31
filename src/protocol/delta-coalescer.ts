@@ -10,10 +10,7 @@ import type { AssistantMessageEvent } from "@earendil-works/pi-ai";
 export const DELTA_FLUSH_INTERVAL_MS = 50;
 
 /** The delta events that may be merged with an immediately following same-block delta. */
-export type CoalescableDelta = Extract<
-  AssistantMessageEvent,
-  { type: "text_delta" | "thinking_delta" | "toolcall_delta" }
->;
+type CoalescableDelta = Extract<AssistantMessageEvent, { type: "text_delta" | "thinking_delta" | "toolcall_delta" }>;
 
 function isCoalescable(event: AssistantMessageEvent): event is CoalescableDelta {
   return event.type === "text_delta" || event.type === "thinking_delta" || event.type === "toolcall_delta";

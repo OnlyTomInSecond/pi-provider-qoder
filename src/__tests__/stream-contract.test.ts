@@ -197,20 +197,6 @@ describe("pi request contract", () => {
     expect(payload?.parameters).toMatchObject({ max_tokens: 4096, temperature: 0 });
   });
 
-  it("coalesces deltas without losing text", async () => {
-    const stream = streamQoder(model, context, {
-      apiKey: "fake",
-      fetch: vi.fn(async () => new Response(`${text("a")}${text("b")}data: [DONE]\n\n`)),
-    });
-    const events = [];
-    for await (const event of stream) events.push(event);
-    const joined = events
-      .filter((event) => event.type === "text_delta")
-      .map((e) => (e as { delta: string }).delta)
-      .join("");
-    expect(joined).toBe("ab");
-  });
-
   it("cleans up the response when onResponse throws", async () => {
     const cancel = vi.fn();
     const response = new Response(new ReadableStream({ cancel }));

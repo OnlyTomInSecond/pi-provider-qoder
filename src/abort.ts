@@ -10,7 +10,7 @@ import { combineAbortSignals } from "@earendil-works/pi-ai/utils/abort-signals";
  * surfaced with the native `AbortSignal.throwIfAborted`, and cleanup releases
  * every listener and timer.
  */
-export interface RequestAbortScopeOptions {
+interface RequestAbortScopeOptions {
   /** Host-provided cancellation signal. */
   externalSignal?: AbortSignal;
   /** Overall request deadline in ms; values <= 0 disable it. */

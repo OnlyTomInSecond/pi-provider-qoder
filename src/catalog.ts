@@ -47,14 +47,14 @@ export interface QoderModelEntry {
  * support. Defining this inline because the plugin compiles against
  * @earendil-works/pi-ai, which has no such field.
  */
-export interface QoderThinkingConfig {
+interface QoderThinkingConfig {
   mode: "effort";
   efforts: readonly ThinkingLevel[];
   defaultLevel?: ThinkingLevel;
   requiresEffort?: boolean;
 }
 
-export interface QoderModelDef {
+interface QoderModelDef {
   id: string;
   upstreamKey?: string;
   name: string;

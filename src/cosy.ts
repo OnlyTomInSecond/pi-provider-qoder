@@ -75,7 +75,7 @@ interface CosyPayload {
   ideVersion: string;
 }
 
-export interface CosyCredentials {
+interface CosyCredentials {
   userID: string;
   authToken: string;
   name: string;

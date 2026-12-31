@@ -41,7 +41,7 @@ function positiveInteger(text: string | undefined): number | undefined {
   return Number.isInteger(value) && value > 0 ? value : undefined;
 }
 
-export interface SettingsArgumentResult {
+interface SettingsArgumentResult {
   settings?: QoderSettings;
   message: string;
   error?: boolean;

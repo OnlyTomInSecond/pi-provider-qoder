@@ -276,16 +276,12 @@ describe("streamQoder", () => {
     expect(events.at(-1)?.type).toBe("error");
   });
 
-  it("preserves finish_reason=length instead of overwriting to stop", async () => {
-    const sse =
-      sseEnvelope(chunk({ content: "partial", role: "assistant" })) + sseEnvelope(finishChunk("length")) + DONE_SSE;
-    globalThis.fetch = mockFetch(sse);
-    const stream = streamQoder(makeModel(), makeContext(), { apiKey: "fake" });
-    const events = await consume(stream);
-
-    const done = events.find((e) => e.type === "done");
-    const msg = (done as { message: AssistantMessage }).message;
-    expect(msg.stopReason).toBe("length");
+  it("preserves finish_reason=length with its done reason", async () => {
+    globalThis.fetch = mockFetch(
+      sseEnvelope(chunk({ content: "partial", role: "assistant" })) + sseEnvelope(finishChunk("length")) + DONE_SSE,
+    );
+    const events = await consume(streamQoder(makeModel(), makeContext(), { apiKey: "fake" }));
+    expect(events.at(-1)).toMatchObject({ type: "done", reason: "length", message: { stopReason: "length" } });
   });
 
   it("degrades an unknown finish_reason to an error instead of throwing mid-stream", async () => {
@@ -1160,87 +1156,40 @@ describe("streamQoder", () => {
     expect(done.message.stopReason).toBe("toolUse");
   });
 
-  it("sends full disable signals when thinking is off", async () => {
+  it.each([
+    ["explicit off", { reasoning: "off" }],
+    ["disableReasoning flag", { disableReasoning: true }],
+    ["omitted reasoning", {}],
+  ])("sends full disable signals for %s", async (_label, opts) => {
     globalThis.fetch = mockFetch(SUCCESS_SSE);
-    const offOptions = { apiKey: "fake", reasoning: "off" } as unknown as Parameters<typeof streamQoder>[2];
-    await consume(streamQoder(makeModel("qoder", "Ultimate"), makeContext(), offOptions));
+    const options = { apiKey: "fake", ...opts } as unknown as Parameters<typeof streamQoder>[2];
+    await consume(streamQoder(makeModel("qoder", "Ultimate"), makeContext(), options));
 
     const body = decodeQoderBody(vi.mocked(globalThis.fetch).mock.calls[0][1]);
-    const parameters = body.parameters as Record<string, unknown>;
-    expect(parameters.enable_thinking).toBe(false);
-    expect(parameters.reasoning_effort).toBe("none");
+    expect(body.parameters).toMatchObject({ enable_thinking: false, reasoning_effort: "none" });
     expect(body.model_config).toMatchObject({ is_reasoning: false });
     expect(body.chat_context).toMatchObject({ extra: { modelConfig: { is_reasoning: false } } });
   });
 
-  it("honors the host's disableReasoning flag as off", async () => {
-    globalThis.fetch = mockFetch(SUCCESS_SSE);
-    const offOptions = { apiKey: "fake", disableReasoning: true } as unknown as Parameters<typeof streamQoder>[2];
-    await consume(streamQoder(makeModel("qoder", "Ultimate"), makeContext(), offOptions));
-
-    const body = decodeQoderBody(vi.mocked(globalThis.fetch).mock.calls[0][1]);
-    const parameters = body.parameters as Record<string, unknown>;
-    expect(parameters.enable_thinking).toBe(false);
-    expect(parameters.reasoning_effort).toBe("none");
-    expect(body.model_config).toMatchObject({ is_reasoning: false });
-  });
-
-  it("disables thinking when reasoning is omitted (pi's off signal)", async () => {
-    globalThis.fetch = mockFetch(SUCCESS_SSE);
-    await consume(streamQoder(makeModel("qoder", "Ultimate"), makeContext(), { apiKey: "fake" }));
-
-    const body = decodeQoderBody(vi.mocked(globalThis.fetch).mock.calls[0][1]);
-    const parameters = body.parameters as Record<string, unknown>;
-    expect(parameters.enable_thinking).toBe(false);
-    expect(parameters.reasoning_effort).toBe("none");
-    expect(body.model_config).toMatchObject({ is_reasoning: false });
-  });
-
-  it("sends reasoning_effort none when the catalog advertises a disabled branch", async () => {
+  it.each([
+    [
+      "with a disabled branch",
+      { thinking_config: { disabled: { description: "Disable thinking" }, enabled: { efforts: { high: {} } } } },
+      "none",
+    ],
+    ["without a disabled branch", { thinking_config: { enabled: { efforts: { high: {} } } } }, undefined],
+  ])("handles reasoning_effort none %s", async (_label, extra, expectedEffort) => {
     const path = seedModelCache({
-      Ultimate: {
-        key: "ultimate",
-        display_name: "Ultimate",
-        is_reasoning: true,
-        thinking_config: { disabled: { description: "Disable thinking" }, enabled: { efforts: { high: {} } } },
-      },
+      Ultimate: { key: "ultimate", display_name: "Ultimate", is_reasoning: true, ...extra },
     });
     try {
       globalThis.fetch = mockFetch(SUCCESS_SSE);
-      const offOptions = { apiKey: "fake", reasoning: "off" } as unknown as Parameters<typeof streamQoder>[2];
-      await consume(streamQoder(makeModel("qoder", "Ultimate"), makeContext(), offOptions));
+      const options = { apiKey: "fake", reasoning: "off" } as unknown as Parameters<typeof streamQoder>[2];
+      await consume(streamQoder(makeModel("qoder", "Ultimate"), makeContext(), options));
 
       const body = decodeQoderBody(vi.mocked(globalThis.fetch).mock.calls[0][1]);
-      const parameters = body.parameters as Record<string, unknown>;
-      expect(parameters.enable_thinking).toBe(false);
-      expect(parameters.reasoning_effort).toBe("none");
-      expect(body.model_config).toMatchObject({ is_reasoning: false });
-    } finally {
-      unseedModelCache(path);
-    }
-  });
-
-  it("omits reasoning_effort none when the catalog shows no disabled branch", async () => {
-    const path = seedModelCache({
-      Sonus: {
-        key: "smodel",
-        display_name: "Sonus",
-        is_reasoning: true,
-        thinking_config: { enabled: { efforts: { high: {} } } },
-      },
-    });
-    try {
-      globalThis.fetch = mockFetch(SUCCESS_SSE);
-      const offOptions = { apiKey: "fake", reasoning: "off" } as unknown as Parameters<typeof streamQoder>[2];
-      await consume(streamQoder(makeModel("qoder", "Sonus"), makeContext(), offOptions));
-
-      const body = decodeQoderBody(vi.mocked(globalThis.fetch).mock.calls[0][1]);
-      const parameters = body.parameters as Record<string, unknown>;
-      // Upstreams without a disabled branch (e.g. Sonus) reject
-      // reasoning_effort "none" with a 400; the effort signal must be omitted
-      // while the other disable signals still go out.
-      expect(parameters.enable_thinking).toBe(false);
-      expect(parameters.reasoning_effort).toBeUndefined();
+      expect(body.parameters).toMatchObject({ enable_thinking: false });
+      expect((body.parameters as Record<string, unknown>).reasoning_effort).toBe(expectedEffort);
       expect(body.model_config).toMatchObject({ is_reasoning: false });
       expect(body.chat_context).toMatchObject({ extra: { modelConfig: { is_reasoning: false } } });
     } finally {

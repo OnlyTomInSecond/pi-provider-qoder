@@ -10,7 +10,7 @@ import type { QoderRequestOptions } from "./http.js";
 import type { QoderMode } from "./region.js";
 
 export type QuotaBucket = QoderQuotaBucket;
-export type QuotaSnapshot = QoderQuotaSnapshot;
+type QuotaSnapshot = QoderQuotaSnapshot;
 
 export interface QuotaState {
   snapshot?: QuotaSnapshot;
@@ -20,7 +20,7 @@ export interface QuotaState {
   error?: string;
 }
 
-export interface QoderQuotaServiceOptions {
+interface QoderQuotaServiceOptions {
   fetchUsage?: (
     credentials: OAuthCredentials,
     mode: QoderMode,

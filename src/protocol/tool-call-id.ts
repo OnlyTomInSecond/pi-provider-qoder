@@ -18,7 +18,7 @@ function digestToolCallId(original: string): string {
   return `qtc_${createHash("sha256").update("qoder-tool-call-id:v1\0").update(original).digest("hex").slice(0, 60)}`;
 }
 
-export type QoderToolCallIdMapper = (original: string) => string;
+type QoderToolCallIdMapper = (original: string) => string;
 
 /**
  * Qoder rejects tool call IDs outside `^[a-zA-Z0-9_-]+$` (and overlong ones)

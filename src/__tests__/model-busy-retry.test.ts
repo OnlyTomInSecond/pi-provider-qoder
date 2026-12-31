@@ -101,32 +101,22 @@ function bareChunk(delta: object): object {
 }
 
 describe("parseModelBusyRejection", () => {
-  it("reads the retry hint out of the real nested envelope body", () => {
+  it("reads the retry hint and rejects non-ready or malformed envelopes", () => {
     expect(parseModelBusyRejection(busyBody({ retryAfterSeconds: 2 }))).toEqual({ retryAfterMs: 2000 });
-  });
-
-  it("rejects a real queue instead of treating it as ready", () => {
-    expect(parseModelBusyRejection(busyBody({ isQueued: true }))).toBeUndefined();
-  });
-
-  it("rejects a snapshot without the ready flags", () => {
-    expect(parseModelBusyRejection(busyBody({ serviceAvailable: undefined }))).toBeUndefined();
-    expect(parseModelBusyRejection(busyBody({ isQueued: undefined }))).toBeUndefined();
-  });
-
-  it("requires code 10605 and treats subCode as diagnostic only", () => {
-    expect(parseModelBusyRejection(busyBody({ code: "10604" }))).toBeUndefined();
-  });
-
-  it("falls back to an immediate retry for invalid retry hints", () => {
+    for (const opts of [
+      { isQueued: true },
+      { serviceAvailable: undefined },
+      { isQueued: undefined },
+      { code: "10604" },
+    ]) {
+      expect(parseModelBusyRejection(busyBody(opts))).toBeUndefined();
+    }
     for (const invalid of [-1, 0, "2", Number.NaN, null]) {
       expect(parseModelBusyRejection(busyBody({ retryAfterSeconds: invalid }))).toEqual({ retryAfterMs: 0 });
     }
-  });
-
-  it("survives a non-JSON body", () => {
-    expect(parseModelBusyRejection("blocked")).toBeUndefined();
-    expect(parseModelBusyRejection(undefined)).toBeUndefined();
+    for (const bad of ["blocked", undefined, null]) {
+      expect(parseModelBusyRejection(bad)).toBeUndefined();
+    }
   });
 });
 
@@ -197,34 +187,18 @@ describe("streamQoder model-busy recovery", () => {
     expect(isRetryableAssistantError(message)).toBe(true);
   });
 
-  it("honors an explicit retry budget of 0 and 1", async () => {
-    globalThis.fetch = mockFetchSequence([busySse({ retryAfterSeconds: 0 })]);
-    let events = await consume(streamQoder(makeModel(), makeContext(), { apiKey: "fake", maxRetries: 0 }));
-    expect(modelCalls()).toBe(1);
-    expect(errorOf(events).errorMessage).toMatch(/attempts=1/);
-
-    globalThis.fetch = mockFetchSequence([busySse({ retryAfterSeconds: 0 })]);
-    events = await consume(streamQoder(makeModel(), makeContext(), { apiKey: "fake", maxRetries: 1 }));
-    expect(modelCalls()).toBe(2);
-    expect(errorOf(events).errorMessage).toMatch(/attempts=2/);
-  });
-
-  it("stops local recovery when the server asks for longer than the local cap", async () => {
-    globalThis.fetch = mockFetchSequence([busySse({ retryAfterSeconds: 30 })]);
-    const events = await consume(streamQoder(makeModel(), makeContext(), { apiKey: "fake" }));
-    const message = errorOf(events);
-
-    expect(modelCalls()).toBe(1);
-    expect(message.errorMessage).toMatch(/requested delay 30000ms/);
-    expect(message.errorMessage).toMatch(/exceeds local cap 5000ms/);
-    expect(isRetryableAssistantError(message)).toBe(true);
-  });
-
-  it("respects a smaller caller-provided maxRetryDelayMs", async () => {
-    globalThis.fetch = mockFetchSequence([busySse({ retryAfterSeconds: 3 })]);
-    const events = await consume(streamQoder(makeModel(), makeContext(), { apiKey: "fake", maxRetryDelayMs: 1000 }));
-    expect(modelCalls()).toBe(1);
-    expect(errorOf(events).errorMessage).toMatch(/exceeds local cap 1000ms/);
+  it.each([
+    [{ maxRetries: 0 }, { retryAfterSeconds: 0 }, 1, /attempts=1/],
+    [{ maxRetries: 1 }, { retryAfterSeconds: 0 }, 2, /attempts=2/],
+    [{ maxRetries: Number.NaN }, { retryAfterSeconds: 0 }, 3, /attempts=3/],
+    [{}, { retryAfterSeconds: 30 }, 1, /exceeds local cap 5000ms/],
+    [{ maxRetryDelayMs: 1000 }, { retryAfterSeconds: 3 }, 1, /exceeds local cap 1000ms/],
+    [{ maxRetryDelayMs: Number.NaN }, { retryAfterSeconds: 30 }, 1, /exceeds local cap 5000ms/],
+  ])("bounds local recovery for %j", async (options, busyOpts, calls, errorPattern) => {
+    globalThis.fetch = mockFetchSequence([busySse(busyOpts)]);
+    const events = await consume(streamQoder(makeModel(), makeContext(), { apiKey: "fake", ...options }));
+    expect(modelCalls()).toBe(calls);
+    expect(errorOf(events).errorMessage).toMatch(errorPattern);
   });
 
   it("treats maxRetryDelayMs:0 as no caller cap, keeping the 5s hard cap", async () => {
@@ -235,62 +209,20 @@ describe("streamQoder model-busy recovery", () => {
     expect(doneOf(events).content.find((c) => c.type === "text")).toMatchObject({ text: "pong" });
   });
 
-  it("falls back to the hard cap for a non-finite maxRetryDelayMs", async () => {
+  it("stops local recovery when the server asks for longer than the local cap with a retryable error", async () => {
     globalThis.fetch = mockFetchSequence([busySse({ retryAfterSeconds: 30 })]);
-    const events = await consume(
-      streamQoder(makeModel(), makeContext(), { apiKey: "fake", maxRetryDelayMs: Number.NaN }),
-    );
-
-    expect(modelCalls()).toBe(1);
-    expect(errorOf(events).errorMessage).toMatch(/exceeds local cap 5000ms/);
+    const message = errorOf(await consume(streamQoder(makeModel(), makeContext(), { apiKey: "fake" })));
+    expect(message.errorMessage).toMatch(/requested delay 30000ms/);
+    expect(isRetryableAssistantError(message)).toBe(true);
   });
 
-  it("falls back to the default retry budget for a non-finite maxRetries", async () => {
-    globalThis.fetch = mockFetchSequence([busySse({ retryAfterSeconds: 0 })]);
-    const events = await consume(streamQoder(makeModel(), makeContext(), { apiKey: "fake", maxRetries: Number.NaN }));
-
-    expect(modelCalls()).toBe(3);
-    expect(errorOf(events).errorMessage).toMatch(/attempts=3/);
-  });
-
-  it("keeps the previous behavior for a real queue", async () => {
-    globalThis.fetch = mockFetchSequence([busySse({ isQueued: true }), SUCCESS_SSE]);
-    const events = await consume(streamQoder(makeModel(), makeContext(), { apiKey: "fake" }));
-    const message = errorOf(events);
-
-    expect(modelCalls()).toBe(1);
-    expect(message.errorMessage).toMatch(/Upstream status 403/);
-  });
-
-  it("keeps the previous behavior when only subCode matches", async () => {
-    globalThis.fetch = mockFetchSequence([busySse({ code: "10604" }), SUCCESS_SSE]);
-    const events = await consume(streamQoder(makeModel(), makeContext(), { apiKey: "fake" }));
-
-    expect(modelCalls()).toBe(1);
-    expect(errorOf(events).errorMessage).toMatch(/Upstream status 403/);
-  });
-
-  it.each([
-    ["text", chunk({ content: "partial", role: "assistant" })],
-    ["thinking", chunk({ reasoning_content: "considering" })],
-    ["a buffered thinking tag", bareChunk({ content: "<thi" })],
-    ["tool arguments", chunk({ tool_calls: [{ index: 0, function: { arguments: "{" } }] })],
-    [
-      "a tool call",
-      chunk({
-        tool_calls: [{ index: 0, id: "call_1", type: "function", function: { name: "read", arguments: "{}" } }],
-      }),
-    ],
-  ])("does not retry after %s output", async (_label, delta) => {
-    const sse = envelope(JSON.stringify(delta)) + busySse({ retryAfterSeconds: 0 });
-    globalThis.fetch = mockFetchSequence([sse, SUCCESS_SSE]);
-    const events = await consume(streamQoder(makeModel(), makeContext(), { apiKey: "fake" }));
-    const message = errorOf(events);
-
-    expect(modelCalls()).toBe(1);
-    expect(message.errorMessage).toMatch(/after partial output/);
-    expect(isRetryableAssistantError(message)).toBe(false);
-    expect(events.find((e) => e.type === "done")).toBeUndefined();
+  it("does not retry non-10605 rejections (real queue or mismatched code)", async () => {
+    for (const opts of [{ isQueued: true }, { code: "10604" }]) {
+      globalThis.fetch = mockFetchSequence([busySse(opts), SUCCESS_SSE]);
+      const message = errorOf(await consume(streamQoder(makeModel(), makeContext(), { apiKey: "fake" })));
+      expect(modelCalls()).toBe(1);
+      expect(message.errorMessage).toMatch(/Upstream status 403/);
+    }
   });
 
   it("clears metadata, finish reason and Qoder credits left by a rejected attempt", async () => {

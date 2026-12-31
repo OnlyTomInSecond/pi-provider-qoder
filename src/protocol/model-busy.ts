@@ -1,5 +1,20 @@
 import type { SimpleStreamOptions } from "@earendil-works/pi-ai";
 
+const sleep = (ms: number, signal: AbortSignal): Promise<void> =>
+  ms <= 0
+    ? Promise.resolve()
+    : new Promise((resolve, reject) => {
+        const timer = setTimeout(() => {
+          signal.removeEventListener("abort", onAbort);
+          resolve();
+        }, ms);
+        const onAbort = () => {
+          clearTimeout(timer);
+          reject(new Error("Aborted"));
+        };
+        signal.addEventListener("abort", onAbort, { once: true });
+      });
+
 /**
  * Qoder's scheduler reports a busy model as error code 10605. The official
  * client treats `isQueued:false` + `serviceAvailable:true` as "ready" and
@@ -7,9 +22,9 @@ import type { SimpleStreamOptions } from "@earendil-works/pi-ai";
  * transient rejection kills the whole turn. We mirror the bounded part of it.
  */
 const MODEL_BUSY_CODE = "10605";
-export const DEFAULT_MODEL_BUSY_RETRIES = 2;
-export const MAX_MODEL_BUSY_RETRIES = 10;
-export const MODEL_BUSY_MAX_WAIT_MS = 5_000;
+const DEFAULT_MODEL_BUSY_RETRIES = 2;
+const MAX_MODEL_BUSY_RETRIES = 10;
+const MODEL_BUSY_MAX_WAIT_MS = 5_000;
 
 /** A recovery-eligible "model busy" rejection from Qoder's queue scheduler. */
 export class QoderModelBusyError extends Error {
@@ -23,7 +38,7 @@ export class QoderModelBusyError extends Error {
   }
 }
 
-export interface ModelBusyQueueSnapshot {
+interface ModelBusyQueueSnapshot {
   retryAfterMs?: number;
 }
 
@@ -33,7 +48,7 @@ export interface ModelBusyQueueSnapshot {
  * under `data`/`result`/`body`; the caller flattens it, so only the fields
  * qodercli reads are modeled here.
  */
-export interface QoderQueueStatus {
+interface QoderQueueStatus {
   isQueued?: boolean;
   serviceAvailable?: boolean;
   retryAfterSeconds?: number;
@@ -76,7 +91,7 @@ export function isQueueReady(status: QoderQueueStatus): boolean {
  * Delay before the next probe: the server's hint prefers a long wait, the short
  * pole caps it, and qodercli's 30s bound keeps a single sleep sane.
  */
-export function queuePollDelayMs(status: QoderQueueStatus): number {
+function queuePollDelayMs(status: QoderQueueStatus): number {
   const hint = status.retryAfterSeconds;
   return hint !== undefined && hint > 0 ? Math.min(hint * 1000, QUEUE_POLL_MAX_MS) : QUEUE_POLL_MS;
 }
@@ -118,27 +133,6 @@ export function parseModelBusyRejection(body: unknown): ModelBusyQueueSnapshot |
   const retryAfterMs =
     typeof seconds === "number" && Number.isFinite(seconds) && seconds > 0 ? Math.round(seconds * 1000) : 0;
   return { retryAfterMs };
-}
-
-/** Sleep that rejects as soon as the caller aborts. */
-export function sleepWithAbort(ms: number, signal?: AbortSignal): Promise<void> {
-  if (signal?.aborted) return Promise.reject(new Error("Aborted"));
-  if (ms <= 0) return Promise.resolve();
-  return new Promise((resolve, reject) => {
-    if (signal?.aborted) {
-      reject(new Error("Aborted"));
-      return;
-    }
-    const onAbort = () => {
-      clearTimeout(timer);
-      reject(new Error("Aborted"));
-    };
-    const timer = setTimeout(() => {
-      signal?.removeEventListener("abort", onAbort);
-      resolve();
-    }, ms);
-    signal?.addEventListener("abort", onAbort, { once: true });
-  });
 }
 
 /**
@@ -192,7 +186,7 @@ export async function awaitQoderQueue(
   signal.throwIfAborted();
   // A hint longer than the poll cap means "come back later", not "spin now".
   if (retryAfterMs > QUEUE_POLL_MAX_MS) {
-    await sleepWithAbort(retryAfterMs, signal);
+    await sleep(retryAfterMs, signal);
     return;
   }
   let current: QoderQueueStatus | undefined;
@@ -200,15 +194,15 @@ export async function awaitQoderQueue(
     current = parseQueueStatus(await status(signal));
   } catch {
     // No usable probe: keep the old behaviour, one hint-based sleep.
-    await sleepWithAbort(retryAfterMs, signal);
+    await sleep(retryAfterMs, signal);
     return;
   }
   if (current && isQueueReady(current)) {
-    if (retryAfterMs > 0) await sleepWithAbort(Math.max(QUEUE_POLL_MIN_MS, retryAfterMs), signal);
+    if (retryAfterMs > 0) await sleep(Math.max(QUEUE_POLL_MIN_MS, retryAfterMs), signal);
     return;
   }
   while (!isQueueReady(current)) {
-    await sleepWithAbort(queuePollDelayMs(current), signal);
+    await sleep(queuePollDelayMs(current), signal);
     try {
       current = parseQueueStatus(await status(signal));
     } catch {

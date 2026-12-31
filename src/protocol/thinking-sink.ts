@@ -11,7 +11,7 @@ export function isThinkingRequested(reasoning: unknown): boolean {
   return reasoning !== false && reasoning !== "off";
 }
 
-export interface ThinkingSinkOptions {
+interface ThinkingSinkOptions {
   /**
    * When false the content stream is plain text: tag detection is skipped and
    * every chunk is appended to the current text block.

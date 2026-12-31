@@ -32,7 +32,7 @@ export function parseExpiresAt(expiresAt: unknown): number | undefined {
   return Number.isFinite(numeric) && numeric > 0 ? numeric : undefined;
 }
 
-export interface TokenExpiryInput {
+interface TokenExpiryInput {
   expires_at?: unknown;
   /** Lifetime **in milliseconds**, as Qoder returns it. */
   expires_in?: unknown;

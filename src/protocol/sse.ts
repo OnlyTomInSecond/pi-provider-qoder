@@ -2,7 +2,7 @@ import { parseModelBusyRejection, QoderModelBusyError } from "./model-busy.js";
 import type { ToolCallDelta } from "./tool-calls.js";
 
 /** A reasoning summary item as qodercli forwards it back on replay. */
-export interface QoderReasoningItem {
+interface QoderReasoningItem {
   id?: string;
   type?: string;
   summary?: Array<{ type: string; text: string }>;
@@ -12,7 +12,7 @@ export interface QoderReasoningItem {
 }
 
 /** OpenAI-shaped delta inside a Qoder chunk (reasoning + content + native tool calls). */
-export interface QoderChatDelta {
+interface QoderChatDelta {
   content?: string;
   reasoning_content?: string;
   /**
@@ -29,7 +29,7 @@ export interface QoderChatDelta {
   role?: string;
 }
 
-export interface QoderChatChoice {
+interface QoderChatChoice {
   finish_reason?: string;
   delta?: QoderChatDelta;
   /** Some gateway variants stream the assistant turn under `message` instead. */
@@ -37,7 +37,7 @@ export interface QoderChatChoice {
 }
 
 /** OpenAI-shaped chat chunk that Qoder wraps in its SSE envelope. */
-export interface QoderChatChunk {
+interface QoderChatChunk {
   id?: string;
   model?: string;
   usage?: unknown;
@@ -54,7 +54,7 @@ export interface QoderChatChunk {
 /** qodercli's out-of-band frame prefix for stream notifications. */
 const NOTIFICATION_PREFIX = "[NOTIFICATIONS]#";
 
-export type QoderSsePayload = { type: "done" } | { type: "empty" } | { type: "payload"; value: QoderChatChunk };
+type QoderSsePayload = { type: "done" } | { type: "empty" } | { type: "payload"; value: QoderChatChunk };
 
 /**
  * True for the two quota sentinels qodercli skips: `[NOT_EXCEED_QUOTA]` (still
