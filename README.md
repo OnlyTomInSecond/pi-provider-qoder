@@ -42,7 +42,7 @@ Both providers register together; each is a separate region with its own account
 
 | | `qoder` (global) | `qoder-cn` (China) |
 | --- | --- | --- |
-| Chat gateway | `https://api3.qoder.sh/` | `https://gateway.qoder.com.cn/` |
+| Chat gateway | `https://api.qoder.sh/` | `https://gateway.qoder.com.cn/` |
 | Login | `/login qoder` — browser OAuth **or** PAT | `/login qoder-cn` — PAT only |
 | PAT page | https://qoder.com/account/integrations | https://qoder.com.cn/account/integrations |
 | Account page | https://qoder.com | https://qoder.com.cn |

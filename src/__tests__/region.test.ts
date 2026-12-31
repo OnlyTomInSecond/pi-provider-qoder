@@ -19,9 +19,9 @@ describe("Qoder regions", () => {
   });
 
   it("builds global endpoints", () => {
-    expect(getQoderBaseUrl("global")).toBe("https://api3.qoder.sh/");
-    expect(getQoderModelListURL("global")).toBe("https://api3.qoder.sh/algo/api/v2/model/list?Encode=1");
-    expect(getQoderChatURL("global")).toContain("api3.qoder.sh/algo/api/v2/service/pro/sse/agent_chat_generation");
+    expect(getQoderBaseUrl("global")).toBe("https://api.qoder.sh/");
+    expect(getQoderModelListURL("global")).toBe("https://api.qoder.sh/algo/api/v2/model/list?Encode=1");
+    expect(getQoderChatURL("global")).toContain("api.qoder.sh/algo/api/v2/service/pro/sse/agent_chat_generation");
     expect(getQoderExchangeURL("global")).toBe("https://openapi.qoder.sh/api/v1/jobToken/exchange");
     expect(getQoderUserInfoURL("global")).toBe("https://openapi.qoder.sh/api/v1/userinfo");
     expect(getQoderUsageURL("global")).toBe("https://openapi.qoder.sh/api/v2/quota/usage");

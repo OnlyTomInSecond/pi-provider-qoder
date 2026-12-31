@@ -20,7 +20,10 @@ export interface QoderRegionConfig {
 const QODER_REGIONS: Record<QoderMode, QoderRegionConfig> = {
   global: {
     providerID: "qoder",
-    baseUrl: "https://api3.qoder.sh/",
+    // Matches qodercli 1.2.9's inference origin (`api.qoder.sh` + X-Qoder-Region);
+    // api3.qoder.sh still serves the same endpoint, but the official client
+    // now resolves against api.qoder.sh.
+    baseUrl: "https://api.qoder.sh/",
     openApiUrl: "https://openapi.qoder.sh",
     centerUrl: "https://center.qoder.sh",
     manageUrl: "https://qoder.com",

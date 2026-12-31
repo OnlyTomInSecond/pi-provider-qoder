@@ -470,7 +470,7 @@ export function getCachedModels(mode: QoderMode): QoderModelDef[] {
       // trusting the values baked into the cache file: a cache written by an
       // older release may carry the 1M window / 128K output cap, and those
       // must not keep inflating credits for the rest of the cache TTL.
-      const adjusted: Partial<QoderModelDef> = { maxTokens: resolveMaxOutputTokens() };
+      const adjusted: Partial<QoderModelDef> = { maxTokens: resolveMaxOutputTokens(), baseUrl: getQoderBaseUrl(mode) };
       const forcedWindow = resolveContextWindowOverride();
       if (config) adjusted.contextWindow = contextWindowFromCatalog(config);
       else if (forcedWindow !== undefined) adjusted.contextWindow = forcedWindow;
