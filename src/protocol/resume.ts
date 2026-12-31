@@ -50,8 +50,8 @@ export function buildContinuationContext(context: TranscriptContext, output: Ass
 /**
  * Replay a continuation attempt's events into the original `output`, remapping
  * the continuation's content indices to the appended blocks so consumers keep
- * seeing a single monotonically growing message. Tool calls are rejected: a
- * continuation must not introduce a new executable call.
+ * seeing a single monotonically growing message. A continuation may emit tool
+ * calls: a timeout during reasoning often cuts right before the tool call.
  */
 export async function relayContinuation(
   output: AssistantMessage,
@@ -115,10 +115,23 @@ export async function relayContinuation(
         emit({ type: "thinking_end", contentIndex, content: block.thinking, partial: output });
         break;
       }
-      case "toolcall_start":
+      case "toolcall_start": {
+        contentIndices.set(event.contentIndex, output.content.length);
+        output.content.push(structuredClone(event.partial.content[event.contentIndex]));
+        emit({ type: "toolcall_start", contentIndex: output.content.length - 1, partial: output });
+        break;
+      }
       case "toolcall_delta":
-      case "toolcall_end":
-        throw new Error("Qoder continuation returned a tool call after a timeout");
+        // The completed block arrives on toolcall_end; UI updates on toolcall_end.
+        break;
+      case "toolcall_end": {
+        const contentIndex = indexFor(event.contentIndex);
+        const block = output.content[contentIndex];
+        if (block?.type !== "toolCall") throw new Error("Qoder continuation returned an invalid tool block");
+        Object.assign(block, event.toolCall);
+        emit({ type: "toolcall_end", contentIndex, toolCall: event.toolCall, partial: output });
+        break;
+      }
       case "done":
         output.stopReason = event.reason;
         output.rawStopReason = event.message.rawStopReason;

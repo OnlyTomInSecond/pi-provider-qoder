@@ -123,7 +123,7 @@ Values persist to `~/.pi/agent/qoder/qoder-settings.json` (legacy/unknown keys a
 }
 ```
 
-Everything else follows fixed qodercli-aligned defaults: 120s first-payload / 300s stream-idle deadlines, 50ms delta coalescing, UTC request-tail timestamp (refreshed during tool rounds after 10 minutes), `session_type` `qodercli`/`qoderclicn`, and `web_search`/`web_fetch` registered by default (toggle them with pi's own tool controls).
+Everything else follows fixed qodercli-aligned defaults: 120s first-payload / 300s stream-idle deadlines (pi's `httpIdleTimeoutMs` overrides the idle budget when set), 50ms delta coalescing, UTC request-tail timestamp (refreshed during tool rounds after 10 minutes), `session_type` `qodercli`/`qoderclicn`, and `web_search`/`web_fetch` registered by default (toggle them with pi's own tool controls).
 
 **Web tools.** `web_search` uses Qoder's search backend with your existing login; `web_fetch` fetches URLs directly from your machine first (falling back to Qoder's fetch backend when local fetch fails). Both cost nothing until the model actually calls one.
 
@@ -172,7 +172,7 @@ Both are **enabled by default** and cost nothing until the model calls one. Mana
 - **Tool calls.** Native structured `tool_calls` and DSML tool markup embedded in the text stream are both parsed into pi tool calls. Images returned by tools (e.g. screenshots, `read`) are forwarded to the model as data-URL image parts.
 - **Prompt cache.** A stable session id derived from your user id + model keeps prompt-cache affinity across consecutive requests in a session.
 - **History repair.** Before sending, orphaned tool results, dropped (error/aborted) assistant turns, and placeholderless tool-call messages are repaired so Qoder never rejects a request with "tool must follow a message with tool_calls".
-- **Timeout continuation.** If Qoder's stream/request deadline fires after reasoning or text has arrived, the provider transparently makes one `is_retry` request with the partial assistant turn plus a no-repeat continuation instruction. It reuses the same `session_id`, `request_set_id`, and `business`; user cancellation and incomplete tool calls are never replayed automatically.
+- **Timeout continuation.** If the stream-idle deadline fires after reasoning or text has arrived, the provider transparently makes one `is_retry` request with the partial assistant turn plus a no-repeat continuation instruction. Continued text/thinking and any resulting tool calls are appended to the reply and run normally. It reuses the same `session_id`, `request_set_id`, and `business`; user cancellation is never resumed automatically.
 
 ## Host request compatibility
 

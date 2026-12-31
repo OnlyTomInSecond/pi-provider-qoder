@@ -319,6 +319,47 @@ describe("pi request contract", () => {
     expect(messages.at(-1)).toMatchObject({ role: "user" });
   });
 
+  it("resumes into a tool call without failing the turn", async () => {
+    const partial = envelope({ choices: [{ delta: { reasoning_content: "thinking about bash" } }] });
+    const toolCallSse = `${envelope({
+      choices: [
+        {
+          delta: {
+            tool_calls: [{ index: 0, id: "call_1", function: { name: "bash", arguments: '{"command":"ls"}' } }],
+          },
+        },
+      ],
+    })}${envelope({ choices: [{ finish_reason: "tool_calls" }] })}data: [DONE]\n\n`;
+    let chatCalls = 0;
+    const fetch = vi.fn(async (input: RequestInfo | URL) => {
+      if (isBusinessFinishCall(input)) return new Response("{}", { status: 200 });
+      chatCalls++;
+      if (chatCalls === 1) {
+        return new Response(
+          new ReadableStream<Uint8Array>({
+            start(controller) {
+              controller.enqueue(new TextEncoder().encode(partial));
+            },
+          }),
+        );
+      }
+      return new Response(toolCallSse);
+    }) as typeof globalThis.fetch;
+
+    const result = await run({ fetch, timeoutMs: 20, reasoning: "high" });
+
+    expect(result.stopReason).toBe("toolUse");
+    expect(chatCalls).toBe(2);
+    expect(result.content).toHaveLength(2);
+    expect(result.content[0]).toMatchObject({ type: "thinking", thinking: "thinking about bash" });
+    expect(result.content[1]).toMatchObject({
+      type: "toolCall",
+      id: "call_1",
+      name: "bash",
+      arguments: { command: "ls" },
+    });
+  });
+
   it("does not retry billable chat POSTs", async () => {
     const fetch = vi.fn(async () => new Response("unavailable", { status: 503 }));
     expect((await run({ fetch, maxRetries: 3 })).stopReason).toBe("error");

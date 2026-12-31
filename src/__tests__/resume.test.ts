@@ -61,10 +61,25 @@ describe("relayContinuation", () => {
     expect(deltaEvents.map((event) => event.contentIndex)).toEqual([1, 2]);
   });
 
-  it("rejects a tool call introduced by the continuation", async () => {
+  it("appends tool calls returned by the continuation", async () => {
     const output = makeMessage();
-    const continuation = replay([{ type: "toolcall_start", contentIndex: 0, partial: output }]);
-    await expect(relayContinuation(output, continuation, () => {})).rejects.toThrow("tool call after a timeout");
+    output.content.push({ type: "thinking", thinking: "partial thought" });
+    const toolCall = { type: "toolCall" as const, id: "call_1", name: "bash", arguments: { command: "ls" } };
+    const continuationOutput = makeMessage();
+    continuationOutput.content.push(toolCall);
+    const continuation = replay([
+      { type: "toolcall_start", contentIndex: 0, partial: continuationOutput },
+      { type: "toolcall_end", contentIndex: 0, toolCall, partial: continuationOutput },
+      { type: "done", reason: "toolUse", message: { ...continuationOutput, stopReason: "toolUse" } },
+    ]);
+
+    const emitted: AssistantMessageEvent[] = [];
+    await relayContinuation(output, continuation, (event) => emitted.push(event));
+
+    expect(output.content).toEqual([{ type: "thinking", thinking: "partial thought" }, toolCall]);
+    expect(output.stopReason).toBe("toolUse");
+    const end = emitted.find((event) => event.type === "toolcall_end");
+    expect(end).toMatchObject({ contentIndex: 1, toolCall });
   });
 
   it("surfaces an error event", async () => {

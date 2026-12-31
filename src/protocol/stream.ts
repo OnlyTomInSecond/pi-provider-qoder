@@ -130,20 +130,18 @@ export function streamQoder(
   const pushEvent = (event: QoderStreamEvent): void => coalescer.push(event);
   let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
   let response: Response | undefined;
+  // options.timeoutMs is an idle budget (httpIdleTimeoutMs), not a total request deadline.
+  const idleTimeoutMs =
+    options?.timeoutMs && options.timeoutMs > 0
+      ? Math.min(DEFAULT_STREAM_IDLE_TIMEOUT_MS, options.timeoutMs)
+      : DEFAULT_STREAM_IDLE_TIMEOUT_MS;
   const abortScope = new RequestAbortScope({
     externalSignal: options?.signal,
-    timeoutMs: options?.timeoutMs,
   });
   const throwIfAborted = (): void => abortScope.throwIfAborted();
 
   const resumeAfterTimeout = async (): Promise<boolean> => {
-    if (
-      isResumeAttempt(options) ||
-      options?.signal?.aborted ||
-      !effectiveSessionID ||
-      !hasGeneratedContent(output) ||
-      output.content.some((block) => block.type === "toolCall")
-    ) {
+    if (isResumeAttempt(options) || options?.signal?.aborted || !effectiveSessionID || !hasGeneratedContent(output)) {
       return false;
     }
 
@@ -288,7 +286,7 @@ export function streamQoder(
         output.usage = zeroUsage();
         sawModelOutput = false;
 
-        abortScope.startIdleWatch(DEFAULT_STREAM_IDLE_TIMEOUT_MS, DEFAULT_FIRST_PAYLOAD_TIMEOUT_MS);
+        abortScope.startIdleWatch(idleTimeoutMs, Math.min(DEFAULT_FIRST_PAYLOAD_TIMEOUT_MS, idleTimeoutMs));
 
         const fetchPromise = (options?.fetch ?? fetch)(chatURL, {
           method: "POST",
@@ -331,7 +329,6 @@ export function streamQoder(
           return received;
         });
         response = await withAbort(fetchPromise, abortScope.signal);
-        abortScope.resetIdle();
         if (options?.onResponse) {
           await withAbort(
             Promise.resolve(
@@ -734,15 +731,16 @@ export function streamQoder(
         try {
           if (await resumeAfterTimeout()) {
             if (output.stopReason === "pending" || output.stopReason === "error" || output.stopReason === "aborted") {
-              throw new Error("Qoder continuation ended without a usable stop reason");
+              failure = e;
+            } else {
+              pushEvent({
+                type: "done",
+                reason: output.stopReason,
+                message: output,
+              });
+              stream.end();
+              return;
             }
-            pushEvent({
-              type: "done",
-              reason: output.stopReason,
-              message: output,
-            });
-            stream.end();
-            return;
           }
         } catch (resumeError) {
           failure = resumeError;
