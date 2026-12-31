@@ -622,7 +622,7 @@ async function fetchAndCacheModelList(
       email,
     });
 
-    const resData = await fetchQoderJson<{ chat?: QoderModelEntry[] }>(
+    const resData = await fetchQoderJson<{ chat?: QoderModelEntry[]; assistant?: QoderModelEntry[] }>(
       modelListURL,
       {
         method: "GET",
@@ -634,7 +634,12 @@ async function fetchAndCacheModelList(
       { signal },
     );
     signal?.throwIfAborted();
-    const chatModels = resData.chat || [];
+    // qodercli's default scene is `assistant` (its model resolver reads the
+    // `assistant` bucket of /model/list), while `chat` is a reduced legacy
+    // bucket: on the live gateway `assistant` additionally carries models such
+    // as MiMo (`xmodel`) and the full `strategies` metadata. Fall back to `chat`
+    // when `assistant` is absent so older gateways and fixtures still work.
+    const chatModels = resData.assistant?.length ? resData.assistant : resData.chat || [];
     if (chatModels.length === 0) return;
 
     const newModels: QoderModelDef[] = [];

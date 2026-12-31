@@ -189,6 +189,28 @@ describe("Qoder model cache", () => {
     expect(getCachedModelConfig("qfmodel", "global")).toBeNull();
   });
 
+  it("prefers the assistant bucket over chat like qodercli's default scene", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({
+        ok: true,
+        json: () =>
+          Promise.resolve({
+            chat: [{ key: "lite", enable: true, display_name: "Lite" }],
+            assistant: [
+              { key: "lite", enable: true, display_name: "Lite" },
+              { key: "xmodel", enable: true, display_name: "MiMo-V2.6-Pro" },
+            ],
+          }),
+      }),
+    );
+
+    await updateQoderModelsCache("access-token", "user-id", "Test User", "test@example.com", "global");
+
+    expect(getCachedModels("global").map((model) => model.id)).toEqual(["Lite", "MiMo-V2.6-Pro"]);
+    expect(getCachedModelConfig("MiMo-V2.6-Pro", "global")?.key).toBe("xmodel");
+  });
+
   it("keeps the first entry when two display names collapse to one pi id", async () => {
     vi.stubGlobal(
       "fetch",
