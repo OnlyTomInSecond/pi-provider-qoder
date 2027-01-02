@@ -28,7 +28,7 @@ function liteModel(provider: "qoder" | "qoder-cn") {
     name: "Lite",
     api: "qoder-api",
     provider,
-    baseUrl: provider === "qoder-cn" ? "https://gateway.qoder.com.cn/" : "https://api.qoder.sh/",
+    baseUrl: provider === "qoder-cn" ? "https://gateway.qoder.com.cn/" : "https://api3.qoder.sh/",
     reasoning: false,
     input: ["text"] as const,
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
@@ -51,7 +51,7 @@ describe("provider region binding", () => {
     const { default: registerProviders } = await import("../index.js");
     await registerProviders(pi as never);
 
-    expect(providers.get("qoder")?.baseUrl).toBe("https://api.qoder.sh/");
+    expect(providers.get("qoder")?.baseUrl).toBe("https://api3.qoder.sh/");
     expect(providers.get("qoder-cn")?.baseUrl).toBe("https://gateway.qoder.com.cn/");
 
     const fetchMock = vi.fn().mockImplementation(

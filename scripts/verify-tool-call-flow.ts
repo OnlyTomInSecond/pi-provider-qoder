@@ -295,7 +295,7 @@ try {
         identityRequests++;
         return Response.json({ id: "synthetic-user", name: "Synthetic User", email: "synthetic@example.invalid" });
       }
-      if (url.hostname !== "api.qoder.sh" || url.pathname !== "/algo/api/v2/service/pro/sse/agent_chat_generation")
+      if (url.hostname !== "api3.qoder.sh" || url.pathname !== "/algo/api/v2/service/pro/sse/agent_chat_generation")
         return denyNetwork();
       requests.push(decodeBody(init?.body));
       assert(requests.length <= 2, "No retry or third model request is allowed");

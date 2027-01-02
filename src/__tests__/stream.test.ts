@@ -169,7 +169,7 @@ describe("streamQoder", () => {
     globalThis.fetch = mockFetch(SUCCESS_SSE);
     await consume(streamQoder(makeModel("qoder"), makeContext(), { apiKey: "fake" }));
     expect(globalThis.fetch).toHaveBeenCalledWith(
-      expect.stringMatching(/^https:\/\/api\.qoder\.sh\//),
+      expect.stringMatching(/^https:\/\/api3\.qoder\.sh\//),
       expect.any(Object),
     );
 
